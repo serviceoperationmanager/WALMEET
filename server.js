@@ -87,9 +87,11 @@ function getOrCreateRoom(roomId) {
       id: roomId,
       hostId: null,
       locked: false,
+      waitingRoomEnabled: false,
       allowParticipantRecord: false,
       createdAt: new Date().toISOString(),
       participants: new Map(), // socketId -> info
+      waitingRoom: new Map(), // socketId -> pending participant info
       attendance: [], // array of attendance record objects
       chat: [] // array of chat messages
     });
@@ -218,15 +220,42 @@ io.on('connection', (socket) => {
 
     // Assign host if explicitly requested and no host yet, or first participant
     const assignedHost = (!room.hostId && (isHost || room.participants.size === 0));
+
+    // If Waiting Room is enabled and user is NOT host, hold them in waiting room
+    if (room.waitingRoomEnabled && !assignedHost) {
+      const pendingUser = {
+        id: socket.id,
+        name: cleanName,
+        micOn: micOn !== false,
+        camOn: camOn !== false,
+        snapshot: snapshot || null,
+        requestedAt: new Date().toISOString()
+      };
+      room.waitingRoom.set(socket.id, pendingUser);
+      socket.emit('waiting-room-entered', { roomId: cleanRoomId, name: cleanName });
+      if (room.hostId) {
+        io.to(room.hostId).emit('waiting-room-updated', {
+          waitingRoom: Array.from(room.waitingRoom.values()),
+          newApplicant: pendingUser
+        });
+      }
+      return;
+    }
+
+    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, assignedHost, micOn, camOn, snapshot);
+  });
+
+  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, assignedHost, micOn, camOn, snapshot) {
+    targetSocket.join(cleanRoomId);
     if (assignedHost) {
-      room.hostId = socket.id;
+      room.hostId = targetSocket.id;
     }
 
     const joinTime = new Date().toISOString();
-    const recordId = `${socket.id}-${Date.now()}`;
+    const recordId = `${targetSocket.id}-${Date.now()}`;
 
     const participant = {
-      id: socket.id,
+      id: targetSocket.id,
       recordId,
       name: cleanName,
       isHost: assignedHost,
@@ -238,12 +267,12 @@ io.on('connection', (socket) => {
       snapshot: snapshot || null
     };
 
-    room.participants.set(socket.id, participant);
+    room.participants.set(targetSocket.id, participant);
 
     // Add attendance record
     const attendanceRecord = {
       recordId,
-      socketId: socket.id,
+      socketId: targetSocket.id,
       name: cleanName,
       role: assignedHost ? 'Host' : 'Participant',
       status: 'Present',
@@ -254,18 +283,20 @@ io.on('connection', (socket) => {
     room.attendance.push(attendanceRecord);
 
     // Send initial room state to the joining user
-    socket.emit('room-joined', {
+    targetSocket.emit('room-joined', {
       roomId: cleanRoomId,
       self: participant,
       locked: room.locked,
+      waitingRoomEnabled: !!room.waitingRoomEnabled,
+      waitingRoom: assignedHost ? Array.from(room.waitingRoom.values()) : [],
       allowParticipantRecord: !!room.allowParticipantRecord,
-      participants: Array.from(room.participants.values()).filter((p) => p.id !== socket.id),
+      participants: Array.from(room.participants.values()).filter((p) => p.id !== targetSocket.id),
       chat: room.chat.slice(-100),
       attendance: sanitizeAttendanceList(room)
     });
 
     // Notify everyone else in the room
-    socket.to(cleanRoomId).emit('user-joined', {
+    targetSocket.to(cleanRoomId).emit('user-joined', {
       participant,
       attendance: sanitizeAttendanceList(room)
     });
@@ -274,7 +305,7 @@ io.on('connection', (socket) => {
     io.to(cleanRoomId).emit('attendance-updated', {
       attendance: sanitizeAttendanceList(room)
     });
-  });
+  }
 
   // Update snapshot (e.g. captured right after stream settles or retaken)
   socket.on('update-snapshot', ({ snapshot }) => {
@@ -386,6 +417,97 @@ io.on('connection', (socket) => {
     io.to(currentRoomId).emit('room-lock-updated', { locked: room.locked });
   });
 
+  socket.on('host-toggle-waiting-room', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.waitingRoomEnabled = !room.waitingRoomEnabled;
+    io.to(currentRoomId).emit('waiting-room-toggle-updated', {
+      waitingRoomEnabled: room.waitingRoomEnabled
+    });
+  });
+
+  socket.on('host-admit-user', ({ targetId }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    const pending = room.waitingRoom.get(targetId);
+    const targetSocket = io.sockets.sockets.get(targetId);
+    room.waitingRoom.delete(targetId);
+
+    if (pending && targetSocket) {
+      admitParticipantToRoom(
+        targetSocket,
+        room,
+        currentRoomId,
+        pending.name,
+        false,
+        pending.micOn,
+        pending.camOn,
+        pending.snapshot
+      );
+    }
+
+    io.to(room.hostId).emit('waiting-room-updated', {
+      waitingRoom: Array.from(room.waitingRoom.values())
+    });
+  });
+
+  socket.on('host-admit-all', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    const list = Array.from(room.waitingRoom.values());
+    room.waitingRoom.clear();
+
+    list.forEach((pending) => {
+      const targetSocket = io.sockets.sockets.get(pending.id);
+      if (targetSocket) {
+        admitParticipantToRoom(
+          targetSocket,
+          room,
+          currentRoomId,
+          pending.name,
+          false,
+          pending.micOn,
+          pending.camOn,
+          pending.snapshot
+        );
+      }
+    });
+
+    io.to(room.hostId).emit('waiting-room-updated', { waitingRoom: [] });
+  });
+
+  socket.on('host-deny-user', ({ targetId }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.waitingRoom.delete(targetId);
+    io.to(targetId).emit('waiting-room-denied', {
+      message: 'হোস্ট আপনার মিটিংয়ে প্রবেশের অনুরোধ বাতিল করেছেন।'
+    });
+    io.to(room.hostId).emit('waiting-room-updated', {
+      waitingRoom: Array.from(room.waitingRoom.values())
+    });
+  });
+
+  socket.on('leave-waiting-room', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+    if (room.waitingRoom.delete(socket.id) && room.hostId) {
+      io.to(room.hostId).emit('waiting-room-updated', {
+        waitingRoom: Array.from(room.waitingRoom.values())
+      });
+    }
+    currentRoomId = null;
+  });
+
   socket.on('host-toggle-record-perm', () => {
     if (!currentRoomId) return;
     const room = rooms.get(currentRoomId);
@@ -434,6 +556,12 @@ io.on('connection', (socket) => {
     if (!roomId) return;
     const room = rooms.get(roomId);
     if (!room) return;
+
+    if (room.waitingRoom.delete(leavingSocket.id) && room.hostId) {
+      io.to(room.hostId).emit('waiting-room-updated', {
+        waitingRoom: Array.from(room.waitingRoom.values())
+      });
+    }
 
     const p = room.participants.get(leavingSocket.id);
     if (!p) return;

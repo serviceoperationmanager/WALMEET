@@ -11,6 +11,8 @@ const state = {
   userName: '',
   isHost: false,
   locked: false,
+  waitingRoomEnabled: false,
+  waitingRoom: [],
   allowParticipantRecord: false,
   micOn: true,
   camOn: true,
@@ -866,6 +868,16 @@ function renderParticipants() {
   els.hostControlsBar.classList.toggle('hidden', !state.isHost);
   els.toggleLockBtn.textContent = state.locked ? '🔓 আনলক করুন' : '🔒 মিটিং লক';
   els.lockBadge.classList.toggle('hidden', !state.locked);
+  const wrBtn = $('toggleWaitingRoomBtn');
+  if (wrBtn) {
+    wrBtn.textContent = state.waitingRoomEnabled ? '⏳ ওয়েটিং রুম: চালু' : '⏳ ওয়েটিং রুম: বন্ধ';
+  }
+  const wrChk = $('waitingRoomSettingsCheckbox');
+  if (wrChk) {
+    wrChk.checked = !!state.waitingRoomEnabled;
+    wrChk.disabled = !state.isHost;
+  }
+  renderWaitingRoom();
   const recPermBtn = $('toggleRecordPermBtn');
   if (recPermBtn) {
     recPermBtn.textContent = state.allowParticipantRecord ? '⏺️ সবাই রেকর্ড পারবে' : '⏺️ শুধু হোস্ট রেকর্ড';
@@ -908,7 +920,46 @@ function renderParticipants() {
 
   els.participantsListContainer.querySelectorAll('.kick-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      socket.emit('host-remove-user', { targetId: btn.dataset.id });
+      if (confirm('আপনি কি নিশ্চিত এই সদস্যকে মিটিং থেকে রিমুভ করতে চান?')) {
+        socket.emit('host-remove-user', { targetId: btn.dataset.id });
+      }
+    });
+  });
+}
+
+function renderWaitingRoom() {
+  const panel = $('waitingRoomPanel');
+  const listEl = $('waitingRoomList');
+  const countEl = $('waitingCount');
+  if (!panel || !listEl || !countEl) return;
+
+  const list = state.waitingRoom || [];
+  countEl.textContent = list.length;
+
+  if (!state.isHost || list.length === 0) {
+    panel.classList.add('hidden');
+    return;
+  }
+
+  panel.classList.remove('hidden');
+  listEl.innerHTML = list.map((w) => `
+    <div class="wait-row">
+      <div class="wait-name">👤 ${escapeHtml(w.name)}</div>
+      <div class="wait-actions">
+        <button type="button" class="admit-btn" data-id="${escapeHtml(w.id)}">✓ অ্যাডমিট</button>
+        <button type="button" class="deny-btn" data-id="${escapeHtml(w.id)}">✕ বাতিল</button>
+      </div>
+    </div>
+  `).join('');
+
+  listEl.querySelectorAll('.admit-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      socket.emit('host-admit-user', { targetId: btn.dataset.id });
+    });
+  });
+  listEl.querySelectorAll('.deny-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      socket.emit('host-deny-user', { targetId: btn.dataset.id });
     });
   });
 }
@@ -1030,11 +1081,15 @@ socket.on('join-error', ({ message }) => {
   showLobbyError(message);
 });
 
-socket.on('room-joined', ({ roomId, self, locked, allowParticipantRecord, participants, chat, attendance }) => {
+socket.on('room-joined', ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, participants, chat, attendance }) => {
   state.roomId = roomId;
   state.isHost = self.isHost;
   state.locked = locked;
+  state.waitingRoomEnabled = !!waitingRoomEnabled;
+  state.waitingRoom = Array.isArray(waitingRoom) ? waitingRoom : [];
   state.allowParticipantRecord = !!allowParticipantRecord;
+  const wrOverlay = $('waitingRoomOverlay');
+  if (wrOverlay) wrOverlay.classList.add('hidden');
   state.participants.clear();
   state.participants.set(self.id, self);
   participants.forEach((p) => state.participants.set(p.id, p));
@@ -1205,6 +1260,36 @@ socket.on('record-perm-updated', ({ allowParticipantRecord }) => {
   showToast(allowParticipantRecord
     ? 'হোস্ট সবাইকে রেকর্ডিংয়ের অনুমতি দিয়েছেন।'
     : 'এখন শুধুমাত্র হোস্ট মিটিং রেকর্ড করতে পারবেন।');
+});
+
+socket.on('waiting-room-entered', ({ roomId }) => {
+  const overlay = $('waitingRoomOverlay');
+  const text = $('waitingOverlayText');
+  if (text) text.textContent = `মিটিং ${roomId}-এর ওয়েটিং রুমে আছেন। হোস্ট অ্যাডমিট করলেই আপনি সরাসরি যুক্ত হবেন...`;
+  if (overlay) overlay.classList.remove('hidden');
+});
+
+socket.on('waiting-room-denied', ({ message }) => {
+  const overlay = $('waitingRoomOverlay');
+  if (overlay) overlay.classList.add('hidden');
+  showLobbyError(message || 'হোস্ট আপনার প্রবেশের অনুরোধ বাতিল করেছেন।');
+});
+
+socket.on('waiting-room-toggle-updated', ({ waitingRoomEnabled }) => {
+  state.waitingRoomEnabled = !!waitingRoomEnabled;
+  renderParticipants();
+  showToast(waitingRoomEnabled
+    ? '⏳ ওয়েটিং রুম চালু করা হয়েছে।'
+    : 'ওয়েটিং রুম বন্ধ করা হয়েছে — এখন সবাই সরাসরি ঢুকতে পারবে।');
+});
+
+socket.on('waiting-room-updated', ({ waitingRoom, newApplicant }) => {
+  state.waitingRoom = Array.isArray(waitingRoom) ? waitingRoom : [];
+  renderWaitingRoom();
+  if (newApplicant && newApplicant.name) {
+    showToast(`⏳ ${newApplicant.name} ওয়েটিং রুমে অপেক্ষা করছেন! (অংশগ্রহণকারী ট্যাবে দেখুন)`);
+    if (state.isHost) switchTab('participants');
+  }
 });
 
 socket.on('muted-single-by-host', () => {
@@ -1963,6 +2048,33 @@ if (setEls.recPermBtn) {
     if (state.isHost && state.roomId) {
       socket.emit('host-toggle-record-perm');
     }
+  });
+}
+
+const wrToggleBtn = $('toggleWaitingRoomBtn');
+if (wrToggleBtn) {
+  wrToggleBtn.addEventListener('click', () => {
+    if (state.isHost && state.roomId) socket.emit('host-toggle-waiting-room');
+  });
+}
+const wrSettingsChk = $('waitingRoomSettingsCheckbox');
+if (wrSettingsChk) {
+  wrSettingsChk.addEventListener('change', () => {
+    if (state.isHost && state.roomId) socket.emit('host-toggle-waiting-room');
+  });
+}
+const admitAllBtnEl = $('admitAllBtn');
+if (admitAllBtnEl) {
+  admitAllBtnEl.addEventListener('click', () => {
+    if (state.isHost && state.roomId) socket.emit('host-admit-all');
+  });
+}
+const cancelWaitingBtnEl = $('cancelWaitingBtn');
+if (cancelWaitingBtnEl) {
+  cancelWaitingBtnEl.addEventListener('click', () => {
+    socket.emit('leave-waiting-room');
+    const overlay = $('waitingRoomOverlay');
+    if (overlay) overlay.classList.add('hidden');
   });
 }
 

@@ -223,7 +223,15 @@
           <div id="hostControlsBar" class="host-controls hidden" style="flex-wrap:wrap;">
             <button id="muteAllBtn" class="btn-secondary sm">🔇 সবাইকে মিউট</button>
             <button id="toggleLockBtn" class="btn-secondary sm">🔒 মিটিং লক</button>
+            <button id="toggleWaitingRoomBtn" class="btn-secondary sm">⏳ ওয়েটিং রুম: বন্ধ</button>
             <button id="toggleRecordPermBtn" class="btn-secondary sm" title="অন্যরা রেকর্ড করতে পারবে কি না">⏺️ শুধু হোস্ট রেকর্ড</button>
+          </div>
+          <div id="waitingRoomPanel" class="waiting-room-panel hidden">
+            <div class="waiting-room-head">
+              <span>⏳ ওয়েটিং রুম (<span id="waitingCount">0</span>)</span>
+              <button id="admitAllBtn" type="button" class="btn-primary sm" style="padding:3px 8px;font-size:0.72rem;">সবাইকে অ্যাডমিট</button>
+            </div>
+            <div id="waitingRoomList" class="waiting-room-list"></div>
           </div>
           <div id="participantsListContainer" class="participants-list"></div>
         </div>
@@ -299,6 +307,19 @@
     </footer>
   </div>
 
+  <!-- ========== WAITING ROOM OVERLAY (FOR PARTICIPANTS) ========== -->
+  <div id="waitingRoomOverlay" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content" style="max-width:440px;text-align:center;padding:28px;">
+      <div style="font-size:3rem;margin-bottom:10px;">⏳</div>
+      <h2 class="modal-title">ওয়েটিং রুম</h2>
+      <p id="waitingOverlayText" style="color:#cbd5e1;font-size:0.92rem;line-height:1.5;margin:10px 0 20px;">
+        হোস্ট আপনাকে অ্যাডমিট (অনুমোদন) করলেই আপনি মিটিংয়ে যুক্ত হবেন। অনুগ্রহ করে একটু অপেক্ষা করুন...
+      </p>
+      <button id="cancelWaitingBtn" type="button" class="btn-secondary">বাতিল করুন ও ফিরে যান</button>
+    </div>
+  </div>
+
   <!-- ========== SETTINGS MODAL ========== -->
   <div id="settingsModal" class="modal hidden">
     <div class="modal-backdrop"></div>
@@ -336,10 +357,14 @@
         </label>
       </div>
 
-      <div id="settingsHostSection" class="form-row-check" style="padding:10px;background:rgba(37,99,235,0.12);border-radius:10px;border:1px solid rgba(59,130,246,0.3);">
+      <div id="settingsHostSection" class="form-row-check" style="padding:10px;background:rgba(37,99,235,0.12);border-radius:10px;border:1px solid rgba(59,130,246,0.3);display:flex;flex-direction:column;gap:8px;">
         <label class="checkbox-label">
           <input id="allowParticipantRecordCheckbox" type="checkbox" />
           <span>অংশগ্রহণকারীদের মিটিং রেকর্ড করার অনুমতি দিন (বন্ধ থাকলে <strong>শুধু হোস্ট</strong> রেকর্ড করতে পারবেন)</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="waitingRoomSettingsCheckbox" type="checkbox" />
+          <span>⏳ <strong>ওয়েটিং রুম চালু করুন</strong> (হোস্ট অ্যাডমিট না করা পর্যন্ত কেউ ঢুকতে পারবে না)</span>
         </label>
       </div>
 
