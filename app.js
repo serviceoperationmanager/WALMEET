@@ -909,6 +909,13 @@ socket.on('room-joined', ({ roomId, self, locked, participants, chat, attendance
   els.meetingView.classList.remove('hidden');
   els.activeRoomIdDisplay.textContent = roomId;
 
+  // On mobile/narrow screens, keep the side panel closed by default so video is full-screen
+  if (window.innerWidth <= 900) {
+    els.sidePanel.classList.add('hidden');
+  } else {
+    els.sidePanel.classList.remove('hidden');
+  }
+
   // Create local tile
   const localTile = createOrGetVideoTile(self, true);
   const localVideo = localTile.querySelector('video');
@@ -1088,13 +1095,54 @@ els.reactionMenu.querySelectorAll('button').forEach((btn) => {
   });
 });
 
-els.copyInviteBtn.addEventListener('click', async () => {
-  const link = `${window.location.origin}/meeting/${state.roomId}`;
+// Always generate shareable public invite links (even from Electron localhost)
+const PUBLIC_BASE_URL = 'https://walmeet.onrender.com';
+
+function getMeetingLink(roomId) {
+  const host = window.location.hostname;
+  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '' || window.location.protocol === 'file:';
+  const base = isLocal ? PUBLIC_BASE_URL : window.location.origin;
+  return `${base}/meeting/${encodeURIComponent(roomId)}`;
+}
+
+// Reliable copy helper that works in Electron, Android WebView, HTTP & HTTPS
+async function copyTextToClipboard(text) {
   try {
-    await navigator.clipboard.writeText(link);
-    showToast('মিটিং লিংক কপি হয়েছে!');
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
   } catch {
-    prompt('মিটিং লিংক কপি করুন:', link);
+    // fall through to execCommand fallback
+  }
+
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    textarea.setSelectionRange(0, textarea.value.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
+els.copyInviteBtn.addEventListener('click', async () => {
+  const link = getMeetingLink(state.roomId);
+  const copied = await copyTextToClipboard(link);
+  if (copied) {
+    showToast(`মিটিং লিংক কপি হয়েছে: ${link}`);
+  } else {
+    showToast(`লিংক: ${link}`);
   }
 });
 
@@ -1166,5 +1214,226 @@ els.leaveBtn.addEventListener('click', () => {
 els.closeSnapshotModal.addEventListener('click', () => els.snapshotModal.classList.add('hidden'));
 els.snapshotModal.querySelector('.modal-backdrop').addEventListener('click', () => els.snapshotModal.classList.add('hidden'));
 
+// ========== MEETING SCHEDULER ==========
+const schEls = {
+  openBtn1: $('openScheduleModalBtn'),
+  openBtn2: $('openScheduleModalBtn2'),
+  modal: $('scheduleModal'),
+  closeBtn: $('closeScheduleModal'),
+  cancelBtn: $('cancelScheduleBtn'),
+  form: $('scheduleForm'),
+  title: $('schTitle'),
+  dateTime: $('schDateTime'),
+  duration: $('schDuration'),
+  roomId: $('schRoomId'),
+  genIdBtn: $('schGenIdBtn'),
+  hostName: $('schHostName'),
+  agenda: $('schAgenda'),
+  error: $('schError'),
+  list: $('schedulesList')
+};
+
+let schedulesData = [];
+
+function getDefaultScheduleDateTime() {
+  const d = new Date(Date.now() + 30 * 60 * 1000);
+  d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15, 0, 0);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function openScheduleModal() {
+  schEls.title.value = '';
+  schEls.dateTime.value = getDefaultScheduleDateTime();
+  schEls.duration.value = '60';
+  schEls.roomId.value = generateRoomId();
+  schEls.hostName.value = els.userNameInput.value.trim() || localStorage.getItem('walmeet_name') || '';
+  schEls.agenda.value = '';
+  schEls.error.classList.add('hidden');
+  schEls.modal.classList.remove('hidden');
+  setTimeout(() => schEls.title.focus(), 50);
+}
+
+function closeScheduleModal() {
+  schEls.modal.classList.add('hidden');
+}
+
+function buildGoogleCalendarUrl(sch) {
+  const start = new Date(sch.dateTime);
+  const end = new Date(start.getTime() + (Number(sch.durationMinutes) || 60) * 60000);
+  const fmt = (d) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const link = getMeetingLink(sch.roomId);
+  const details = `${sch.agenda ? sch.agenda + '\n\n' : ''}Join WALMEET: ${link}\nMeeting ID: ${sch.roomId}\nHost: ${sch.hostName || 'Host'}`;
+  const params = new URLSearchParams({
+    action: 'TEMPLATE',
+    text: `WALMEET: ${sch.title}`,
+    dates: `${fmt(start)}/${fmt(end)}`,
+    details,
+    location: link
+  });
+  return `https://calendar.google.com/calendar/render?${params.toString()}`;
+}
+
+function renderSchedules() {
+  if (!schEls.list) return;
+  if (!schedulesData.length) {
+    schEls.list.innerHTML = `<div class="schedule-empty">এখনো কোনো মিটিং সিডিউল করা হয়নি। উপরে <strong>“📅 মিটিং সিডিউল তৈরি করুন”</strong> বাটনে ক্লিক করে নতুন মিটিং সিডিউল করুন।</div>`;
+    return;
+  }
+
+  const now = Date.now();
+  schEls.list.innerHTML = schedulesData.map((sch) => {
+    const dt = new Date(sch.dateTime);
+    const endMs = dt.getTime() + (Number(sch.durationMinutes) || 60) * 60000;
+    const isPast = endMs < now;
+    const badgeText = isPast ? 'শেষ হয়েছে' : 'আসন্ন';
+    const dtText = isNaN(dt.getTime()) ? sch.dateTime : dt.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    });
+
+    return `
+      <div class="sch-card">
+        <div class="sch-card-top">
+          <div class="sch-title">${escapeHtml(sch.title)}</div>
+          <span class="sch-badge ${isPast ? 'past' : ''}">${badgeText}</span>
+        </div>
+        <div class="sch-meta">
+          🕒 ${escapeHtml(dtText)} (${escapeHtml(sch.durationMinutes)} মিনিট)<br/>
+          🔑 মিটিং আইডি: <strong class="mono">${escapeHtml(sch.roomId)}</strong><br/>
+          👤 হোস্ট: ${escapeHtml(sch.hostName || 'Host')}
+        </div>
+        ${sch.agenda ? `<div class="sch-agenda">${escapeHtml(sch.agenda)}</div>` : ''}
+        <div class="sch-actions">
+          <button type="button" class="btn-primary sm sch-join-btn" data-room="${escapeHtml(sch.roomId)}">▶ শুরু / জয়েন</button>
+          <button type="button" class="btn-secondary sm sch-copy-btn" data-id="${escapeHtml(sch.id)}">📋 ইনভাইট কপি</button>
+          <a class="btn-secondary sm" style="text-decoration:none;display:inline-flex;align-items:center;" href="${buildGoogleCalendarUrl(sch)}" target="_blank" rel="noopener">📅 ক্যালেন্ডার</a>
+          <button type="button" class="btn-danger-sm sch-del-btn" data-id="${escapeHtml(sch.id)}" title="মুছে ফেলুন">🗑</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  schEls.list.querySelectorAll('.sch-join-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      els.roomIdInput.value = btn.dataset.room;
+      els.userNameInput.focus();
+      showToast(`মিটিং আইডি ${btn.dataset.room} বসানো হয়েছে — নাম লিখে জয়েন করুন!`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  schEls.list.querySelectorAll('.sch-copy-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sch = schedulesData.find((s) => s.id === btn.dataset.id);
+      if (!sch) return;
+      const dt = new Date(sch.dateTime).toLocaleString('en-GB', { hour12: true });
+      const link = getMeetingLink(sch.roomId);
+      const text = [
+        `📅 WALMEET মিটিং ইনভাইটেশন`,
+        `বিষয়: ${sch.title}`,
+        `সময়: ${dt} (${sch.durationMinutes} মিনিট)`,
+        `হোস্ট: ${sch.hostName || 'Host'}`,
+        `মিটিং আইডি: ${sch.roomId}`,
+        `জয়েন লিংক: ${link}`,
+        sch.agenda ? `নোট: ${sch.agenda}` : ''
+      ].filter(Boolean).join('\n');
+
+      const copied = await copyTextToClipboard(text);
+      if (copied) {
+        const orig = btn.innerHTML;
+        btn.innerHTML = '✅ কপি হয়েছে!';
+        showToast('ইনভাইটেশন ও পাবলিক লিংক কপি হয়েছে! WhatsApp/Messenger-এ পেস্ট করুন।');
+        setTimeout(() => { btn.innerHTML = orig; }, 2200);
+      } else {
+        showToast(`জয়েন লিংক: ${link}`);
+      }
+    });
+  });
+
+  schEls.list.querySelectorAll('.sch-del-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('এই সিডিউলটি মুছে ফেলতে চান?')) return;
+      try {
+        await fetch(`/api/schedules/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
+        schedulesData = schedulesData.filter((s) => s.id !== btn.dataset.id);
+        renderSchedules();
+        showToast('সিডিউল মুছে ফেলা হয়েছে।');
+      } catch {
+        showToast('সিডিউল মুছতে সমস্যা হয়েছে।');
+      }
+    });
+  });
+}
+
+async function loadSchedules() {
+  try {
+    const res = await fetch('/api/schedules');
+    if (!res.ok) return;
+    const data = await res.json();
+    schedulesData = Array.isArray(data.schedules) ? data.schedules : [];
+    renderSchedules();
+  } catch {
+    renderSchedules();
+  }
+}
+
+if (schEls.openBtn1) schEls.openBtn1.addEventListener('click', openScheduleModal);
+if (schEls.openBtn2) schEls.openBtn2.addEventListener('click', openScheduleModal);
+if (schEls.closeBtn) schEls.closeBtn.addEventListener('click', closeScheduleModal);
+if (schEls.cancelBtn) schEls.cancelBtn.addEventListener('click', closeScheduleModal);
+if (schEls.modal) {
+  schEls.modal.querySelector('.modal-backdrop').addEventListener('click', closeScheduleModal);
+}
+if (schEls.genIdBtn) {
+  schEls.genIdBtn.addEventListener('click', () => { schEls.roomId.value = generateRoomId(); });
+}
+
+if (schEls.form) {
+  schEls.form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    schEls.error.classList.add('hidden');
+
+    const payload = {
+      title: schEls.title.value.trim(),
+      dateTime: schEls.dateTime.value,
+      durationMinutes: Number(schEls.duration.value) || 60,
+      roomId: (schEls.roomId.value.trim() || generateRoomId()).toUpperCase(),
+      hostName: schEls.hostName.value.trim() || 'Host',
+      agenda: schEls.agenda.value.trim()
+    };
+
+    try {
+      const res = await fetch('/api/schedules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        schEls.error.textContent = data.error || 'সিডিউল সেভ করা যায়নি।';
+        schEls.error.classList.remove('hidden');
+        return;
+      }
+      closeScheduleModal();
+      showToast(`"${payload.title}" সিডিউল সেভ হয়েছে!`);
+      await loadSchedules();
+    } catch {
+      schEls.error.textContent = 'সার্ভারে কানেক্ট করা যায়নি।';
+      schEls.error.classList.remove('hidden');
+    }
+  });
+}
+
+socket.on('schedules-updated', ({ schedules }) => {
+  schedulesData = Array.isArray(schedules) ? schedules : [];
+  renderSchedules();
+});
+
 // Start app
 initLobby();
+loadSchedules();
