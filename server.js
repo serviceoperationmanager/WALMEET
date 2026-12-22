@@ -53,7 +53,7 @@ app.post('/api/schedules', (req, res) => {
   const cleanTitle = String(title || '').trim().slice(0, 120);
   const cleanRoomId = String(roomId || '').trim().toUpperCase().slice(0, 20);
   if (!cleanTitle || !dateTime || !cleanRoomId) {
-    return res.status(400).json({ error: 'মিটিংয়ের বিষয়, তারিখ/সময় এবং মিটিং আইডি দিতে হবে।' });
+    return res.status(400).json({ error: 'Meeting topic, date/time, and meeting ID are required.' });
   }
   const entry = {
     id: `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -208,18 +208,18 @@ io.on('connection', (socket) => {
     const cleanPhone = String(phone || '').trim().replace(/[^\d+\-\s]/g, '').slice(0, 20);
     const digitCount = cleanPhone.replace(/\D/g, '').length;
     if (!cleanRoomId) {
-      socket.emit('join-error', { message: 'সঠিক মিটিং আইডি দিন।' });
+      socket.emit('join-error', { message: 'Please enter a valid Meeting ID.' });
       return;
     }
     if (digitCount < 10) {
-      socket.emit('join-error', { message: 'জয়েন করতে অবশ্যই সঠিক মোবাইল নাম্বার দিন (কমপক্ষে ১০-১১ ডিজিট)।' });
+      socket.emit('join-error', { message: 'Please enter a valid mobile number (at least 10-11 digits) to join.' });
       return;
     }
 
     const room = getOrCreateRoom(cleanRoomId);
 
     if (room.locked && !isHost) {
-      socket.emit('join-error', { message: 'এই মিটিংটি হোস্ট লক করে রেখেছেন।' });
+      socket.emit('join-error', { message: 'This meeting has been locked by the Host.' });
       return;
     }
 
@@ -502,7 +502,7 @@ io.on('connection', (socket) => {
 
     room.waitingRoom.delete(targetId);
     io.to(targetId).emit('waiting-room-denied', {
-      message: 'হোস্ট আপনার মিটিংয়ে প্রবেশের অনুরোধ বাতিল করেছেন।'
+      message: 'The Host declined your request to join the meeting.'
     });
     io.to(room.hostId).emit('waiting-room-updated', {
       waitingRoom: Array.from(room.waitingRoom.values())
@@ -556,7 +556,7 @@ io.on('connection', (socket) => {
     if (!room || room.hostId !== socket.id || targetId === socket.id) return;
 
     io.to(targetId).emit('removed-by-host', {
-      message: 'হোস্ট আপনাকে মিটিং থেকে রিমুভ করেছেন।'
+      message: 'You have been removed from the meeting by the Host.'
     });
     const targetSocket = io.sockets.sockets.get(targetId);
     if (targetSocket) {
@@ -580,12 +580,12 @@ io.on('connection', (socket) => {
 
     // Notify everyone in room and waiting room that meeting ended
     io.to(currentRoomId).emit('meeting-ended-by-host', {
-      message: 'হোস্ট সবার জন্য মিটিংটি শেষ করেছেন।'
+      message: 'The Host has ended the meeting for everyone.'
     });
 
     room.waitingRoom.forEach((_, wid) => {
       io.to(wid).emit('waiting-room-denied', {
-        message: 'হোস্ট মিটিংটি শেষ করেছেন।'
+        message: 'The Host has ended the meeting.'
       });
     });
 

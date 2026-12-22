@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="bn">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0b0f19" />
-  <title>WALMEET — ফ্রি ভিডিও মিটিং, স্ন্যাপশট ও অ্যাটেনডেন্স</title>
+  <title>WALMEET — Video Meeting, Snapshot & Attendance</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Bengali:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -24,17 +24,17 @@
         </div>
         <div>
           <span class="brand-name">WALMEET</span>
-          <span class="brand-tag">ফ্রি ভিডিও মিটিং • স্ন্যাপশট • অ্যাটেনডেন্স</span>
+          <span class="brand-tag">Free Video Meeting • Snapshot • Attendance</span>
         </div>
       </div>
       <div class="lobby-badges">
-        <span class="pill-badge">💻 ল্যাপটপ ও 📱 মোবাইল</span>
-        <span class="pill-badge accent">📸 অটো স্ন্যাপশট</span>
-        <button id="openSettingsLobbyBtn" type="button" class="pill-badge" style="cursor:pointer;" title="সেটিংস">⚙️ সেটিংস</button>
-        <button id="openProfileBtn" type="button" class="profile-header-btn" title="প্রোফাইল সেটআপ">
+        <span class="pill-badge">💻 Laptop & 📱 Mobile</span>
+        <span class="pill-badge accent">📸 Auto Snapshot</span>
+        <button id="openSettingsLobbyBtn" type="button" class="pill-badge" style="cursor:pointer;" title="Settings">⚙️ Settings</button>
+        <button id="openProfileBtn" type="button" class="profile-header-btn" title="Profile Setup">
           <img id="headerProfileImg" class="mini-avatar-img hidden" alt="Profile" />
           <span id="headerProfileInitial" class="mini-avatar-letter">👤</span>
-          <span id="headerProfileLabel">প্রোফাইল</span>
+          <span id="headerProfileLabel">Profile</span>
         </button>
       </div>
     </header>
@@ -46,10 +46,10 @@
           <video id="previewVideo" autoplay muted playsinline></video>
           <div id="previewAvatarFallback" class="preview-fallback hidden">
             <div class="avatar-circle lg" id="previewAvatarLetter">W</div>
-            <p id="previewFallbackText">ক্যামেরা বন্ধ আছে</p>
+            <p id="previewFallbackText">Camera is turned off</p>
           </div>
           <div class="preview-overlay-controls">
-            <button id="previewMicBtn" class="icon-btn round active" title="মাইক অন/অফ">
+            <button id="previewMicBtn" class="icon-btn round active" title="Toggle Microphone">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
                 <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -57,7 +57,7 @@
                 <line x1="8" y1="23" x2="16" y2="23"></line>
               </svg>
             </button>
-            <button id="previewCamBtn" class="icon-btn round active" title="ক্যামেরা অন/অফ">
+            <button id="previewCamBtn" class="icon-btn round active" title="Toggle Camera">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M23 7l-7 5 7 5V7z"></path>
                 <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
@@ -67,61 +67,61 @@
         </div>
         <div class="preview-notice">
           <span class="notice-dot"></span>
-          <span>মিটিংয়ে জয়েন করার সাথে সাথে আপনার একটি <strong>স্ন্যাপশট ছবি</strong> তোলা হবে এবং <strong>অ্যাটেনডেন্স শীটে</strong> নাম ও সময় যুক্ত হবে।</span>
+          <span>When you join, an <strong>auto snapshot photo</strong> will be captured and your name, mobile number, and join time will be recorded in the <strong>attendance sheet</strong>.</span>
         </div>
       </section>
 
       <!-- Join / Create Card -->
       <section class="join-card">
-        <h1>মিটিং শুরু করুন বা জয়েন করুন</h1>
-        <p class="subtitle">ল্যাপটপ বা মোবাইল থেকে কোনো পেইড সাবস্ক্রিপশন ছাড়াই সরাসরি ব্রাউজারে ব্যবহার করুন।</p>
+        <h1>Start or Join a Meeting</h1>
+        <p class="subtitle">Connect instantly from any mobile phone, PC, or laptop with no paid subscription.</p>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label for="userNameInput">আপনার নাম <span class="req">*</span></label>
-            <input id="userNameInput" type="text" placeholder="যেমন: রহিম আহমেদ" maxlength="60" autocomplete="name" required />
+            <label for="userNameInput">Your Name <span class="req">*</span></label>
+            <input id="userNameInput" type="text" placeholder="e.g. Rahim Ahmed" maxlength="60" autocomplete="name" required />
           </div>
           <div class="form-group">
-            <label for="userPhoneInput">মোবাইল নাম্বার <span class="req">*</span></label>
-            <input id="userPhoneInput" type="tel" placeholder="যেমন: 017XXXXXXXX" maxlength="20" autocomplete="tel" required />
+            <label for="userPhoneInput">Mobile Number <span class="req">*</span></label>
+            <input id="userPhoneInput" type="tel" placeholder="e.g. 017XXXXXXXX" maxlength="20" autocomplete="tel" required />
           </div>
         </div>
 
         <div class="form-group">
-          <label for="roomIdInput">মিটিং আইডি</label>
+          <label for="roomIdInput">Meeting ID</label>
           <div class="input-with-btn">
-            <input id="roomIdInput" type="text" placeholder="যেমন: MTG-4829" maxlength="20" />
-            <button id="generateRoomBtn" type="button" class="btn-secondary">নতুন আইডি</button>
+            <input id="roomIdInput" type="text" placeholder="e.g. MTG-4829" maxlength="20" />
+            <button id="generateRoomBtn" type="button" class="btn-secondary">New ID</button>
           </div>
         </div>
 
         <div class="form-row-check">
           <label class="checkbox-label">
             <input id="hostCheckbox" type="checkbox" checked />
-            <span>আমি হোস্ট হিসেবে মিটিং শুরু/নিয়ন্ত্রণ করতে চাই</span>
+            <span>I want to start / control this meeting as Host</span>
           </label>
         </div>
 
         <div class="join-actions">
           <button id="joinBtn" class="btn-primary btn-lg">
-            <span>মিটিংয়ে জয়েন করুন</span>
+            <span>Join Meeting</span>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
               <line x1="5" y1="12" x2="19" y2="12"></line>
               <polyline points="12 5 19 12 12 19"></polyline>
             </svg>
           </button>
           <button id="openScheduleModalBtn" type="button" class="btn-schedule btn-lg">
-            📅 মিটিং সিডিউল তৈরি করুন
+            📅 Schedule a Meeting
           </button>
         </div>
 
         <div class="feature-mini-grid">
-          <div class="mini-feat"><span>🎥</span> HD ভিডিও ও অডিও</div>
-          <div class="mini-feat"><span>🖥️</span> স্ক্রিন শেয়ারিং</div>
-          <div class="mini-feat"><span>📸</span> অটো জয়েন স্ন্যাপশট</div>
-          <div class="mini-feat"><span>📊</span> CSV/Excel অ্যাটেনডেন্স</div>
-          <div class="mini-feat"><span>💬</span> লাইভ চ্যাট ও রিয়েকশন</div>
-          <div class="mini-feat"><span>🔴</span> মিটিং রেকর্ডিং</div>
+          <div class="mini-feat"><span>🎥</span> HD Video & Audio</div>
+          <div class="mini-feat"><span>🖥️</span> Screen Sharing</div>
+          <div class="mini-feat"><span>📸</span> Auto Join Snapshot</div>
+          <div class="mini-feat"><span>📊</span> CSV/Excel Attendance</div>
+          <div class="mini-feat"><span>💬</span> Live Chat & Reactions</div>
+          <div class="mini-feat"><span>🔴</span> Meeting Recording</div>
         </div>
 
         <div id="lobbyError" class="error-banner hidden"></div>
@@ -131,10 +131,10 @@
       <section class="schedules-section">
         <div class="schedules-header">
           <div>
-            <h2>📅 আসন্ন সিডিউলড মিটিংসমূহ</h2>
-            <p class="subtitle-sm">যেকোনো সিডিউল থেকে এক ক্লিকে মিটিং শুরু করুন বা ইনভাইটেশন লিংক শেয়ার করুন।</p>
+            <h2>📅 Upcoming Scheduled Meetings</h2>
+            <p class="subtitle-sm">Start a meeting or copy the invitation link with one click.</p>
           </div>
-          <button id="openScheduleModalBtn2" type="button" class="btn-primary sm">+ নতুন সিডিউল</button>
+          <button id="openScheduleModalBtn2" type="button" class="btn-primary sm">+ New Schedule</button>
         </div>
         <div id="schedulesList" class="schedules-grid"></div>
       </section>
@@ -149,21 +149,21 @@
         <div class="meeting-title-pill">
           <span class="live-dot"></span>
           <span id="activeRoomIdDisplay" class="mono">MTG-0000</span>
-          <button id="copyInviteBtn" class="tiny-btn" title="মিটিং লিংক কপি করুন">কপি লিংক</button>
+          <button id="copyInviteBtn" class="tiny-btn" title="Copy meeting invite link">Copy Link</button>
         </div>
         <span id="meetingTimer" class="timer-pill mono">00:00</span>
         <span id="recordingBadge" class="rec-badge hidden">● REC</span>
-        <span id="lockBadge" class="lock-badge hidden">🔒 লকড</span>
+        <span id="lockBadge" class="lock-badge hidden">🔒 Locked</span>
       </div>
       <div class="topbar-right">
-        <button id="openSettingsMeetingBtn" class="topbar-btn" title="অডিও, ভিডিও ও হোস্ট সেটিংস">
-          ⚙️ সেটিংস
+        <button id="openSettingsMeetingBtn" class="topbar-btn" title="Audio, Video & Host Settings">
+          ⚙️ Settings
         </button>
-        <button id="toggleViewBtn" class="topbar-btn" title="গ্রিড / স্পিকার ভিউ">
-          <span id="viewModeLabel">গ্রিড ভিউ</span>
+        <button id="toggleViewBtn" class="topbar-btn" title="Toggle Grid / Speaker View">
+          <span id="viewModeLabel">Grid View</span>
         </button>
-        <button id="topAttendanceBtn" class="topbar-btn accent-btn" title="অ্যাটেনডেন্স ও স্ন্যাপশট">
-          📸 অ্যাটেনডেন্স (<span id="attendanceCountTop">0</span>)
+        <button id="topAttendanceBtn" class="topbar-btn accent-btn" title="Attendance & Snapshots">
+          📸 Attendance (<span id="attendanceCountTop">0</span>)
         </button>
       </div>
     </header>
@@ -181,15 +181,15 @@
       <aside id="sidePanel" class="side-panel">
         <div class="side-panel-header">
           <div class="panel-tabs">
-            <button class="tab-btn active" data-tab="attendance">অ্যাটেনডেন্স</button>
+            <button class="tab-btn active" data-tab="attendance">Attendance</button>
             <button class="tab-btn" data-tab="participants">
-              অংশগ্রহণকারী (<span id="participantsCountTab">0</span>)
+              Participants (<span id="participantsCountTab">0</span>)
             </button>
             <button class="tab-btn" data-tab="chat">
-              চ্যাট <span id="chatUnreadBadge" class="unread-dot hidden">0</span>
+              Chat <span id="chatUnreadBadge" class="unread-dot hidden">0</span>
             </button>
           </div>
-          <button id="closeSidePanelBtn" class="icon-btn sm" title="বন্ধ করুন">✕</button>
+          <button id="closeSidePanelBtn" class="icon-btn sm" title="Close Panel">✕</button>
         </div>
 
         <!-- TAB 1: ATTENDANCE & SNAPSHOTS -->
@@ -197,27 +197,27 @@
           <div class="attendance-stats">
             <div class="stat-box">
               <div class="stat-num" id="statTotal">0</div>
-              <div class="stat-label">মোট</div>
+              <div class="stat-label">Total</div>
             </div>
             <div class="stat-box present">
               <div class="stat-num" id="statPresent">0</div>
-              <div class="stat-label">উপস্থিত</div>
+              <div class="stat-label">Present</div>
             </div>
             <div class="stat-box left">
               <div class="stat-num" id="statLeft">0</div>
-              <div class="stat-label">লিভ করেছেন</div>
+              <div class="stat-label">Left</div>
             </div>
           </div>
 
           <div class="attendance-actions">
-            <button id="downloadCsvBtn" class="btn-primary sm">⬇ CSV/Excel শীট</button>
-            <button id="printReportBtn" class="btn-secondary sm">🖨 প্রিন্ট/PDF</button>
-            <button id="retakeSnapshotBtn" class="btn-secondary sm" title="নিজের নতুন স্ন্যাপশট নিন">📸 রি-স্ন্যাপ</button>
+            <button id="downloadCsvBtn" class="btn-primary sm">⬇ CSV/Excel Sheet</button>
+            <button id="printReportBtn" class="btn-secondary sm">🖨 Print/PDF</button>
+            <button id="retakeSnapshotBtn" class="btn-secondary sm" title="Capture a new snapshot">📸 Re-Snap</button>
           </div>
 
           <div class="sub-toggle">
-            <button id="attListViewBtn" class="sub-toggle-btn active">তালিকা</button>
-            <button id="attGalleryViewBtn" class="sub-toggle-btn">স্ন্যাপশট গ্যালারি</button>
+            <button id="attListViewBtn" class="sub-toggle-btn active">List</button>
+            <button id="attGalleryViewBtn" class="sub-toggle-btn">Snapshot Gallery</button>
           </div>
 
           <div id="attendanceListContainer" class="attendance-list"></div>
@@ -227,15 +227,15 @@
         <!-- TAB 2: PARTICIPANTS -->
         <div id="tab-participants" class="tab-content">
           <div id="hostControlsBar" class="host-controls hidden" style="flex-wrap:wrap;">
-            <button id="muteAllBtn" class="btn-secondary sm">🔇 সবাইকে মিউট</button>
-            <button id="toggleLockBtn" class="btn-secondary sm">🔒 মিটিং লক</button>
-            <button id="toggleWaitingRoomBtn" class="btn-secondary sm">⏳ ওয়েটিং রুম: বন্ধ</button>
-            <button id="toggleRecordPermBtn" class="btn-secondary sm" title="অন্যরা রেকর্ড করতে পারবে কি না">⏺️ শুধু হোস্ট রেকর্ড</button>
+            <button id="muteAllBtn" class="btn-secondary sm">🔇 Mute All</button>
+            <button id="toggleLockBtn" class="btn-secondary sm">🔒 Lock Meeting</button>
+            <button id="toggleWaitingRoomBtn" class="btn-secondary sm">⏳ Waiting Room: OFF</button>
+            <button id="toggleRecordPermBtn" class="btn-secondary sm" title="Control who can record">⏺️ Host Only Record</button>
           </div>
           <div id="waitingRoomPanel" class="waiting-room-panel hidden">
             <div class="waiting-room-head">
-              <span>⏳ ওয়েটিং রুম (<span id="waitingCount">0</span>)</span>
-              <button id="admitAllBtn" type="button" class="btn-primary sm" style="padding:3px 8px;font-size:0.72rem;">সবাইকে অ্যাডমিট</button>
+              <span>⏳ Waiting Room (<span id="waitingCount">0</span>)</span>
+              <button id="admitAllBtn" type="button" class="btn-primary sm" style="padding:3px 8px;font-size:0.72rem;">Admit All</button>
             </div>
             <div id="waitingRoomList" class="waiting-room-list"></div>
           </div>
@@ -246,8 +246,8 @@
         <div id="tab-chat" class="tab-content chat-tab">
           <div id="chatMessages" class="chat-messages"></div>
           <form id="chatForm" class="chat-input-bar">
-            <input id="chatInput" type="text" placeholder="মেসেজ লিখুন..." maxlength="1000" />
-            <button type="submit" class="btn-primary sm">পাঠান</button>
+            <input id="chatInput" type="text" placeholder="Type a message..." maxlength="1000" />
+            <button type="submit" class="btn-primary sm">Send</button>
           </form>
         </div>
       </aside>
@@ -256,30 +256,30 @@
     <!-- Bottom Zoom-Style Controls Bar -->
     <footer class="controls-bar">
       <div class="controls-group">
-        <button id="micBtn" class="ctrl-btn active" title="মাইক">
+        <button id="micBtn" class="ctrl-btn active" title="Microphone">
           <span class="ctrl-icon">🎤</span>
-          <span class="ctrl-label">মাইক</span>
+          <span class="ctrl-label">Mic</span>
         </button>
-        <button id="camBtn" class="ctrl-btn active" title="ক্যামেরা">
+        <button id="camBtn" class="ctrl-btn active" title="Camera">
           <span class="ctrl-icon">📹</span>
-          <span class="ctrl-label">ক্যামেরা</span>
+          <span class="ctrl-label">Camera</span>
         </button>
-        <button id="shareBtn" class="ctrl-btn" title="স্ক্রিন শেয়ার">
+        <button id="shareBtn" class="ctrl-btn" title="Share Screen">
           <span class="ctrl-icon">🖥️</span>
-          <span class="ctrl-label">শেয়ার</span>
+          <span class="ctrl-label">Share</span>
         </button>
-        <button id="recordBtn" class="ctrl-btn" title="রেকর্ডিং">
+        <button id="recordBtn" class="ctrl-btn" title="Record Meeting">
           <span class="ctrl-icon">⏺️</span>
-          <span class="ctrl-label">রেকর্ড</span>
+          <span class="ctrl-label">Record</span>
         </button>
-        <button id="handBtn" class="ctrl-btn" title="হাত তুলুন">
+        <button id="handBtn" class="ctrl-btn" title="Raise Hand">
           <span class="ctrl-icon">✋</span>
-          <span class="ctrl-label">হাত</span>
+          <span class="ctrl-label">Hand</span>
         </button>
         <div class="reaction-picker-wrap">
-          <button id="reactionBtn" class="ctrl-btn" title="রিয়েকশন">
+          <button id="reactionBtn" class="ctrl-btn" title="Reactions">
             <span class="ctrl-icon">😊</span>
-            <span class="ctrl-label">রিয়েকশন</span>
+            <span class="ctrl-label">React</span>
           </button>
           <div id="reactionMenu" class="reaction-menu hidden">
             <button data-emoji="👍">👍</button>
@@ -293,25 +293,25 @@
       </div>
 
       <div class="controls-group">
-        <button id="participantsBtn" class="ctrl-btn" title="অংশগ্রহণকারী">
+        <button id="participantsBtn" class="ctrl-btn" title="Participants">
           <span class="ctrl-icon">👥</span>
-          <span class="ctrl-label">সদস্য (<span id="participantsCountBar">0</span>)</span>
+          <span class="ctrl-label">Users (<span id="participantsCountBar">0</span>)</span>
         </button>
-        <button id="chatBtn" class="ctrl-btn" title="চ্যাট">
+        <button id="chatBtn" class="ctrl-btn" title="Chat">
           <span class="ctrl-icon">💬</span>
-          <span class="ctrl-label">চ্যাট</span>
+          <span class="ctrl-label">Chat</span>
         </button>
-        <button id="attendanceBtn" class="ctrl-btn active-accent" title="অ্যাটেনডেন্স ও স্ন্যাপশট">
+        <button id="attendanceBtn" class="ctrl-btn active-accent" title="Attendance & Snapshots">
           <span class="ctrl-icon">📊</span>
-          <span class="ctrl-label">শীট</span>
+          <span class="ctrl-label">Sheet</span>
         </button>
-        <button id="leaveBtn" class="ctrl-btn leave" title="মিটিং ছাড়ুন">
+        <button id="leaveBtn" class="ctrl-btn leave" title="Leave Meeting">
           <span class="ctrl-icon">📞</span>
-          <span class="ctrl-label">লিভ</span>
+          <span class="ctrl-label">Leave</span>
         </button>
-        <button id="endMeetingBtn" class="ctrl-btn end-all hidden" title="সবার জন্য মিটিং শেষ করুন (শুধু হোস্ট)">
+        <button id="endMeetingBtn" class="ctrl-btn end-all hidden" title="End Meeting for Everyone (Host Only)">
           <span class="ctrl-icon">⛔</span>
-          <span class="ctrl-label">এন্ড</span>
+          <span class="ctrl-label">End</span>
         </button>
       </div>
     </footer>
@@ -322,11 +322,11 @@
     <div class="modal-backdrop"></div>
     <div class="modal-content" style="max-width:440px;text-align:center;padding:28px;">
       <div style="font-size:3rem;margin-bottom:10px;">⏳</div>
-      <h2 class="modal-title">ওয়েটিং রুম</h2>
+      <h2 class="modal-title">Waiting Room</h2>
       <p id="waitingOverlayText" style="color:#cbd5e1;font-size:0.92rem;line-height:1.5;margin:10px 0 20px;">
-        হোস্ট আপনাকে অ্যাডমিট (অনুমোদন) করলেই আপনি মিটিংয়ে যুক্ত হবেন। অনুগ্রহ করে একটু অপেক্ষা করুন...
+        Please wait. The Host will admit you to the meeting shortly.
       </p>
-      <button id="cancelWaitingBtn" type="button" class="btn-secondary">বাতিল করুন ও ফিরে যান</button>
+      <button id="cancelWaitingBtn" type="button" class="btn-secondary">Cancel & Go Back</button>
     </div>
   </div>
 
@@ -335,52 +335,52 @@
     <div class="modal-backdrop"></div>
     <div class="modal-content schedule-modal-box">
       <button id="closeSettingsModal" class="modal-close">✕</button>
-      <h2 class="modal-title">⚙️ অডিও, ভিডিও ও মিটিং সেটিংস</h2>
-      <p class="modal-subtitle">মাইক্রোফোন, স্পিকার ও ক্যামেরা নির্বাচন এবং টেস্ট করুন।</p>
+      <h2 class="modal-title">⚙️ Audio, Video & Meeting Settings</h2>
+      <p class="modal-subtitle">Select and test your microphone, speaker, and camera devices.</p>
 
       <div class="form-group">
-        <label for="micDeviceSelect">🎤 মাইক্রোফোন (Audio Input)</label>
+        <label for="micDeviceSelect">🎤 Microphone (Audio Input)</label>
         <select id="micDeviceSelect"></select>
         <div class="mic-test-wrap">
           <div class="mic-level-track"><div id="micLevelBar" class="mic-level-bar"></div></div>
-          <span class="mic-test-hint">কথা বললে সবুজ বার নড়বে</span>
+          <span class="mic-test-hint">Speak to test mic level</span>
         </div>
       </div>
 
       <div class="form-group">
-        <label for="speakerDeviceSelect">🔊 স্পিকার (Audio Output)</label>
+        <label for="speakerDeviceSelect">🔊 Speaker (Audio Output)</label>
         <div class="input-with-btn">
           <select id="speakerDeviceSelect"></select>
-          <button id="testSpeakerBtn" type="button" class="btn-secondary sm">🔊 টেস্ট</button>
+          <button id="testSpeakerBtn" type="button" class="btn-secondary sm">🔊 Test</button>
         </div>
       </div>
 
       <div class="form-group">
-        <label for="camDeviceSelect">📹 ক্যামেরা (Video Input)</label>
+        <label for="camDeviceSelect">📹 Camera (Video Input)</label>
         <select id="camDeviceSelect"></select>
       </div>
 
       <div class="form-row-check">
         <label class="checkbox-label">
           <input id="mirrorVideoCheckbox" type="checkbox" checked />
-          <span>নিজের ভিডিও মিরর (উল্টো) করে দেখান</span>
+          <span>Mirror my video preview</span>
         </label>
       </div>
 
       <div id="settingsHostSection" class="form-row-check" style="padding:10px;background:rgba(37,99,235,0.12);border-radius:10px;border:1px solid rgba(59,130,246,0.3);display:flex;flex-direction:column;gap:8px;">
         <label class="checkbox-label">
           <input id="allowParticipantRecordCheckbox" type="checkbox" />
-          <span>অংশগ্রহণকারীদের মিটিং রেকর্ড করার অনুমতি দিন (বন্ধ থাকলে <strong>শুধু হোস্ট</strong> রেকর্ড করতে পারবেন)</span>
+          <span>Allow participants to record (when unchecked, <strong>Host only</strong> can record)</span>
         </label>
         <label class="checkbox-label">
           <input id="waitingRoomSettingsCheckbox" type="checkbox" />
-          <span>⏳ <strong>ওয়েটিং রুম চালু করুন</strong> (হোস্ট অ্যাডমিট না করা পর্যন্ত কেউ ঢুকতে পারবে না)</span>
+          <span>⏳ <strong>Enable Waiting Room</strong> (require Host approval to join)</span>
         </label>
       </div>
 
       <div class="modal-actions">
-        <button id="refreshDevicesBtn" type="button" class="btn-secondary sm">↻ রিফ্রেশ ডিভাইস</button>
-        <button id="doneSettingsBtn" type="button" class="btn-primary">সম্পন্ন</button>
+        <button id="refreshDevicesBtn" type="button" class="btn-secondary sm">↻ Refresh Devices</button>
+        <button id="doneSettingsBtn" type="button" class="btn-primary">Done</button>
       </div>
     </div>
   </div>
@@ -390,8 +390,8 @@
     <div class="modal-backdrop"></div>
     <div class="modal-content schedule-modal-box">
       <button id="closeProfileModal" class="modal-close">✕</button>
-      <h2 class="modal-title">👤 প্রোফাইল সেটআপ</h2>
-      <p class="modal-subtitle">আপনার নাম, ছবি ও পদবী সেট করুন — মিটিংয়ে ও সিডিউলে অটো ব্যবহার হবে।</p>
+      <h2 class="modal-title">👤 Profile Setup</h2>
+      <p class="modal-subtitle">Set your display name, photo, and title for meetings and schedules.</p>
 
       <form id="profileForm" class="schedule-form">
         <div class="profile-photo-row">
@@ -401,31 +401,31 @@
           </div>
           <div class="profile-photo-actions">
             <label for="profilePhotoInput" class="btn-secondary sm" style="cursor:pointer;display:inline-block;">
-              📷 ছবি আপলোড করুন
+              📷 Upload Photo
             </label>
             <input id="profilePhotoInput" type="file" accept="image/*" class="hidden" />
-            <button id="removeProfilePhotoBtn" type="button" class="btn-danger-sm">ছবি মুছুন</button>
+            <button id="removeProfilePhotoBtn" type="button" class="btn-danger-sm">Remove Photo</button>
           </div>
         </div>
 
         <div class="form-group">
-          <label for="profileNameInput">আপনার নাম <span class="req">*</span></label>
-          <input id="profileNameInput" type="text" placeholder="যেমন: শরিফুল ইসলাম" maxlength="60" required />
+          <label for="profileNameInput">Full Name <span class="req">*</span></label>
+          <input id="profileNameInput" type="text" placeholder="e.g. Shariful Islam" maxlength="60" required />
         </div>
 
         <div class="form-group">
-          <label for="profileTitleInput">পদবী / পরিচয় (ঐচ্ছিক)</label>
-          <input id="profileTitleInput" type="text" placeholder="যেমন: Service Operation Manager" maxlength="80" />
+          <label for="profileTitleInput">Designation / Role (Optional)</label>
+          <input id="profileTitleInput" type="text" placeholder="e.g. Service Operation Manager" maxlength="80" />
         </div>
 
         <div class="form-group">
-          <label for="profileContactInput">মোবাইল / ইমেইল (ঐচ্ছিক)</label>
-          <input id="profileContactInput" type="text" placeholder="যেমন: 017XXXXXXXX বা name@email.com" maxlength="100" />
+          <label for="profileContactInput">Mobile / Email (Optional)</label>
+          <input id="profileContactInput" type="text" placeholder="e.g. 017XXXXXXXX or name@email.com" maxlength="100" />
         </div>
 
         <div class="modal-actions">
-          <button id="cancelProfileBtn" type="button" class="btn-secondary">বাতিল</button>
-          <button type="submit" class="btn-primary">💾 প্রোফাইল সেভ করুন</button>
+          <button id="cancelProfileBtn" type="button" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">💾 Save Profile</button>
         </div>
       </form>
     </div>
@@ -436,57 +436,57 @@
     <div class="modal-backdrop"></div>
     <div class="modal-content schedule-modal-box">
       <button id="closeScheduleModal" class="modal-close">✕</button>
-      <h2 class="modal-title">📅 নতুন মিটিং সিডিউল করুন</h2>
-      <p class="modal-subtitle">তারিখ ও সময় ঠিক করে সেভ করুন এবং সবার সাথে লিংক শেয়ার করুন।</p>
+      <h2 class="modal-title">📅 Schedule a New Meeting</h2>
+      <p class="modal-subtitle">Set a date and time, save, and share the meeting link with participants.</p>
 
       <form id="scheduleForm" class="schedule-form">
         <div class="form-group">
-          <label for="schTitle">মিটিংয়ের বিষয় <span class="req">*</span></label>
-          <input id="schTitle" type="text" placeholder="যেমন: মাসিক টিম মিটিং" maxlength="120" required />
+          <label for="schTitle">Meeting Topic <span class="req">*</span></label>
+          <input id="schTitle" type="text" placeholder="e.g. Monthly Team Meeting" maxlength="120" required />
         </div>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label for="schDateTime">তারিখ ও সময় <span class="req">*</span></label>
+            <label for="schDateTime">Date & Time <span class="req">*</span></label>
             <input id="schDateTime" type="datetime-local" required />
           </div>
           <div class="form-group">
-            <label for="schDuration">সময়কাল</label>
+            <label for="schDuration">Duration</label>
             <select id="schDuration">
-              <option value="30">৩০ মিনিট</option>
-              <option value="45">৪৫ মিনিট</option>
-              <option value="60" selected>১ ঘণ্টা</option>
-              <option value="90">১ ঘণ্টা ৩০ মিনিট</option>
-              <option value="120">২ ঘণ্টা</option>
-              <option value="180">৩ ঘণ্টা</option>
+              <option value="30">30 Minutes</option>
+              <option value="45">45 Minutes</option>
+              <option value="60" selected>1 Hour</option>
+              <option value="90">1 Hour 30 Minutes</option>
+              <option value="120">2 Hours</option>
+              <option value="180">3 Hours</option>
             </select>
           </div>
         </div>
 
         <div class="form-row-2">
           <div class="form-group">
-            <label for="schRoomId">মিটিং আইডি</label>
+            <label for="schRoomId">Meeting ID</label>
             <div class="input-with-btn">
               <input id="schRoomId" type="text" maxlength="20" required />
-              <button id="schGenIdBtn" type="button" class="btn-secondary sm">নতুন</button>
+              <button id="schGenIdBtn" type="button" class="btn-secondary sm">New</button>
             </div>
           </div>
           <div class="form-group">
-            <label for="schHostName">হোস্টের নাম</label>
-            <input id="schHostName" type="text" placeholder="আপনার নাম" maxlength="60" />
+            <label for="schHostName">Host Name</label>
+            <input id="schHostName" type="text" placeholder="Your Name" maxlength="60" />
           </div>
         </div>
 
         <div class="form-group">
-          <label for="schAgenda">আলোচ্য বিষয় / নোট (ঐচ্ছিক)</label>
-          <textarea id="schAgenda" rows="2" placeholder="মিটিংয়ের সংক্ষিপ্ত বিবরণ..." maxlength="500"></textarea>
+          <label for="schAgenda">Agenda / Notes (Optional)</label>
+          <textarea id="schAgenda" rows="2" placeholder="Brief meeting description..." maxlength="500"></textarea>
         </div>
 
         <div id="schError" class="error-banner hidden"></div>
 
         <div class="modal-actions">
-          <button id="cancelScheduleBtn" type="button" class="btn-secondary">বাতিল</button>
-          <button type="submit" class="btn-primary">💾 সিডিউল সেভ করুন</button>
+          <button id="cancelScheduleBtn" type="button" class="btn-secondary">Cancel</button>
+          <button type="submit" class="btn-primary">💾 Save Schedule</button>
         </div>
       </form>
     </div>
@@ -503,7 +503,7 @@
           <h3 id="modalSnapshotName">Name</h3>
           <p id="modalSnapshotTime">Join time</p>
         </div>
-        <a id="downloadSnapshotLink" class="btn-primary sm" download="snapshot.jpg">⬇ ডাউনলোড</a>
+        <a id="downloadSnapshotLink" class="btn-primary sm" download="snapshot.jpg">⬇ Download</a>
       </div>
     </div>
   </div>

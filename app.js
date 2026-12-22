@@ -167,7 +167,7 @@ function escapeHtml(str) {
 function formatTime(iso) {
   if (!iso) return '-';
   try {
-    return new Date(iso).toLocaleTimeString('bn-BD', {
+    return new Date(iso).toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit'
@@ -225,7 +225,7 @@ function initLobby() {
 
 async function startPreviewMedia() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    els.previewFallbackText.textContent = 'এই ব্রাউজারে ক্যামেরা সাপোর্ট পাওয়া যায়নি (HTTPS প্রয়োজন হতে পারে)';
+    els.previewFallbackText.textContent = 'Camera is not supported in this browser (HTTPS may be required).';
     els.previewAvatarFallback.classList.remove('hidden');
     state.camOn = false;
     state.micOn = false;
@@ -254,12 +254,12 @@ async function startPreviewMedia() {
       state.localStream = audioStream;
       state.camOn = false;
       state.micOn = true;
-      els.previewFallbackText.textContent = 'ক্যামেরা পাওয়া যায়নি (শুধু অডিও চালু)';
+      els.previewFallbackText.textContent = 'Camera not found (Audio only enabled)';
       els.previewAvatarFallback.classList.remove('hidden');
     } catch {
       state.camOn = false;
       state.micOn = false;
-      els.previewFallbackText.textContent = 'ক্যামেরা/মাইক অ্যাক্সেস পাওয়া যায়নি (ডেমো মোডে জয়েন করা যাবে)';
+      els.previewFallbackText.textContent = 'Camera/Mic access denied (You can still join in demo mode)';
       els.previewAvatarFallback.classList.remove('hidden');
     }
   }
@@ -271,8 +271,8 @@ function syncMediaButtons() {
   els.previewCamBtn.classList.toggle('off', !state.camOn);
   els.micBtn.classList.toggle('off', !state.micOn);
   els.camBtn.classList.toggle('off', !state.camOn);
-  els.micBtn.querySelector('.ctrl-label').textContent = state.micOn ? 'মাইক' : 'মিউট';
-  els.camBtn.querySelector('.ctrl-label').textContent = state.camOn ? 'ক্যামেরা' : 'অফ';
+  els.micBtn.querySelector('.ctrl-label').textContent = state.micOn ? 'Mic' : 'Mute';
+  els.camBtn.querySelector('.ctrl-label').textContent = state.camOn ? 'Camera' : 'Off';
 
   if (els.lobbyView && !els.lobbyView.classList.contains('hidden')) {
     const hasVideo = state.localStream && state.localStream.getVideoTracks().length > 0 && state.camOn;
@@ -384,13 +384,13 @@ function joinMeeting() {
   const roomId = (els.roomIdInput.value.trim() || generateRoomId()).toUpperCase();
 
   if (!userName) {
-    showLobbyError('অনুগ্রহ করে আপনার নাম লিখুন।');
+    showLobbyError('Please enter your name.');
     els.userNameInput.focus();
     return;
   }
 
   if (phoneDigits.length < 10) {
-    showLobbyError('মিটিংয়ে জয়েন করতে অবশ্যই সঠিক মোবাইল নাম্বার দিন (কমপক্ষে ১০–১১ ডিজিট)।');
+    showLobbyError('Please enter a valid mobile number (at least 10-11 digits) to join.');
     if (els.userPhoneInput) els.userPhoneInput.focus();
     return;
   }
@@ -454,7 +454,7 @@ function leaveMeeting() {
   if (state.localStream) {
     els.previewVideo.srcObject = state.localStream;
   }
-  showToast('আপনি মিটিং থেকে বের হয়েছেন।');
+  showToast('You have left the meeting.');
 }
 
 // ========== VIDEO TILES & GRID ==========
@@ -478,15 +478,15 @@ function createOrGetVideoTile(participant, isLocal = false) {
 
   tile.innerHTML = `
     <video autoplay playsinline ${isLocal ? 'muted' : ''}></video>
-    ${isLocal ? '' : '<div class="conn-status-pill">🟡 সংযুক্ত হচ্ছে...</div>'}
+    ${isLocal ? '' : '<div class="conn-status-pill">🟡 Connecting...</div>'}
     <div class="tile-fallback ${participant.camOn ? 'hidden' : ''}">
       <div class="avatar-circle lg">${escapeHtml(getInitial(participant.name))}</div>
       <span>${escapeHtml(participant.name)}</span>
     </div>
-    <div class="tile-hand-badge ${participant.handRaised ? '' : 'hidden'}">✋ হাত তুলেছেন</div>
+    <div class="tile-hand-badge ${participant.handRaised ? '' : 'hidden'}">✋ Hand Raised</div>
     <div class="tile-name-bar">
       <div class="tile-name-pill">
-        <span class="tile-name-text">${escapeHtml(participant.name)}${isLocal ? ' (আপনি)' : ''}</span>
+        <span class="tile-name-text">${escapeHtml(participant.name)}${isLocal ? ' (You)' : ''}</span>
         ${participant.isHost ? '<span class="host-tag">HOST</span>' : ''}
       </div>
       <div class="tile-status-icons">
@@ -522,7 +522,7 @@ function updateTileState(participant) {
   if (namePill) {
     const isLocal = participant.id === socket.id;
     namePill.innerHTML = `
-      <span class="tile-name-text">${escapeHtml(participant.name)}${isLocal ? ' (আপনি)' : ''}</span>
+      <span class="tile-name-text">${escapeHtml(participant.name)}${isLocal ? ' (You)' : ''}</span>
       ${participant.isHost ? '<span class="host-tag">HOST</span>' : ''}
     `;
   }
@@ -586,11 +586,11 @@ async function createPeerConnection(remoteId, isInitiator) {
   pc.onconnectionstatechange = async () => {
     const st = pc.connectionState;
     if (st === 'connected') {
-      setConnBadge('🟢 লাইভ', 'connected');
+      setConnBadge('🟢 Live', 'connected');
     } else if (st === 'connecting') {
-      setConnBadge('🟡 সংযুক্ত হচ্ছে...', '');
+      setConnBadge('🟡 Connecting...', '');
     } else if (st === 'failed' || st === 'disconnected') {
-      setConnBadge('🔴 রিকানেক্ট...', 'failed');
+      setConnBadge('🔴 Reconnecting...', 'failed');
       // Try automatic ICE restart once if initiated
       try {
         if (typeof pc.restartIce === 'function') pc.restartIce();
@@ -623,10 +623,10 @@ async function createPeerConnection(remoteId, isInitiator) {
         video.srcObject = stream;
       }
       video.play().catch(() => {
-        showToast('শব্দ শুনতে স্ক্রিনে একবার ট্যাপ করুন।');
+        showToast('Tap anywhere on the screen to unmute audio.');
       });
     }
-    setConnBadge('🟢 লাইভ', 'connected');
+    setConnBadge('🟢 Live', 'connected');
 
     // Dedicated hidden audio element guarantees sound even when camera is off / mobile WebView
     if (e.track.kind === 'audio') {
@@ -683,7 +683,7 @@ async function toggleScreenShare() {
   }
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-    showToast('এই ডিভাইস বা ব্রাউজারে স্ক্রিন শেয়ারিং সাপোর্ট করে না।');
+    showToast('Screen sharing is not supported on this device or browser.');
     return;
   }
 
@@ -710,12 +710,12 @@ async function toggleScreenShare() {
     }
 
     els.shareBtn.classList.add('active-accent');
-    els.shareBtn.querySelector('.ctrl-label').textContent = 'স্টপ শেয়ার';
+    els.shareBtn.querySelector('.ctrl-label').textContent = 'Stop Share';
     updateLocalTileState();
     socket.emit('toggle-state', { isSharingScreen: true });
-    showToast('স্ক্রিন শেয়ারিং চালু হয়েছে।');
+    showToast('Screen sharing started.');
   } catch {
-    showToast('স্ক্রিন শেয়ার বাতিল করা হয়েছে।');
+    showToast('Screen sharing canceled.');
   }
 }
 
@@ -742,7 +742,7 @@ function stopScreenShare() {
   }
 
   els.shareBtn.classList.remove('active-accent');
-  els.shareBtn.querySelector('.ctrl-label').textContent = 'শেয়ার';
+  els.shareBtn.querySelector('.ctrl-label').textContent = 'Share';
   updateLocalTileState();
   if (state.roomId) socket.emit('toggle-state', { isSharingScreen: false });
 }
@@ -755,7 +755,7 @@ async function toggleRecording() {
   }
 
   if (!state.isHost && !state.allowParticipantRecord) {
-    showToast('শুধুমাত্র হোস্ট এই মিটিংটি রেকর্ড করতে পারবেন।');
+    showToast('Only the Host can record this meeting.');
     return;
   }
 
@@ -765,7 +765,7 @@ async function toggleRecording() {
       : state.localStream;
 
     if (!stream) {
-      showToast('রেকর্ড করার মতো কোনো মিডিয়া স্ট্রিম পাওয়া যায়নি।');
+      showToast('No media stream available to record.');
       return;
     }
 
@@ -785,16 +785,16 @@ async function toggleRecording() {
       a.download = `WALMEET-${state.roomId}-${Date.now()}.webm`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('রেকর্ডিং ফাইল ডাউনলোড হয়েছে!');
+      showToast('Recording downloaded!');
     };
 
     recorder.start();
     state.isRecording = true;
     els.recordBtn.classList.add('recording');
     els.recordingBadge.classList.remove('hidden');
-    showToast('মিটিং রেকর্ডিং শুরু হয়েছে...');
+    showToast('Meeting recording started...');
   } catch {
-    showToast('রেকর্ডিং শুরু করা যায়নি।');
+    showToast('Could not start recording.');
   }
 }
 
@@ -821,7 +821,7 @@ function renderAttendance() {
 
   // List view
   els.attendanceListContainer.innerHTML = list.length === 0
-    ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;">এখনো কোনো উপস্থিতির তথ্য নেই।</p>'
+    ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;">No attendance records yet.</p>'
     : list.map((rec, idx) => `
       <div class="att-row">
         <img
@@ -829,25 +829,25 @@ function renderAttendance() {
           src="${rec.snapshot || ''}"
           alt="${escapeHtml(rec.name)}"
           data-idx="${idx}"
-          title="বড় করে দেখতে ক্লিক করুন"
+          title="Click to view full size"
         />
         <div class="att-info">
           <div class="att-name">${idx + 1}. ${escapeHtml(rec.name)} ${rec.role === 'Host' ? '<span class="host-tag">HOST</span>' : ''}</div>
           <div class="att-meta">
             ${rec.phone ? `📞 ${escapeHtml(rec.phone)}<br/>` : ''}
-            জয়েন: ${formatTime(rec.joinTime)}<br/>
-            ${rec.leaveTime ? `লিভ: ${formatTime(rec.leaveTime)} • ` : ''}সময়কাল: ${escapeHtml(rec.durationFormatted || '0s')}
+            Joined: ${formatTime(rec.joinTime)}<br/>
+            ${rec.leaveTime ? `Left: ${formatTime(rec.leaveTime)} • ` : ''}Duration: ${escapeHtml(rec.durationFormatted || '0s')}
           </div>
         </div>
         <span class="att-status ${rec.status === 'Present' ? 'present' : 'left'}">
-          ${rec.status === 'Present' ? 'উপস্থিত' : 'লিভ'}
+          ${rec.status === 'Present' ? 'Present' : 'Left'}
         </span>
       </div>
     `).join('');
 
   // Gallery view
   els.snapshotGalleryContainer.innerHTML = list.length === 0
-    ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;grid-column:1/-1;">কোনো স্ন্যাপশট নেই।</p>'
+    ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;grid-column:1/-1;">No snapshots captured yet.</p>'
     : list.map((rec, idx) => `
       <div class="gallery-card" data-idx="${idx}">
         <img src="${rec.snapshot || ''}" alt="${escapeHtml(rec.name)}" />
@@ -871,7 +871,7 @@ function openSnapshotModal(rec) {
   if (!rec || !rec.snapshot) return;
   els.modalSnapshotImg.src = rec.snapshot;
   els.modalSnapshotName.textContent = rec.name;
-  els.modalSnapshotTime.textContent = `জয়েন: ${formatDateTime(rec.joinTime)} • স্ট্যাটাস: ${rec.status}`;
+  els.modalSnapshotTime.textContent = `Joined: ${formatDateTime(rec.joinTime)} • Status: ${rec.status}`;
   els.downloadSnapshotLink.href = rec.snapshot;
   els.downloadSnapshotLink.download = `snapshot-${rec.name.replace(/\s+/g, '_')}.jpg`;
   els.snapshotModal.classList.remove('hidden');
@@ -886,11 +886,11 @@ function renderParticipants() {
   if (els.endMeetingBtn) {
     els.endMeetingBtn.classList.toggle('hidden', !state.isHost);
   }
-  els.toggleLockBtn.textContent = state.locked ? '🔓 আনলক করুন' : '🔒 মিটিং লক';
+  els.toggleLockBtn.textContent = state.locked ? '🔓 Unlock Meeting' : '🔒 Lock Meeting';
   els.lockBadge.classList.toggle('hidden', !state.locked);
   const wrBtn = $('toggleWaitingRoomBtn');
   if (wrBtn) {
-    wrBtn.textContent = state.waitingRoomEnabled ? '⏳ ওয়েটিং রুম: চালু' : '⏳ ওয়েটিং রুম: বন্ধ';
+    wrBtn.textContent = state.waitingRoomEnabled ? '⏳ Waiting Room: ON' : '⏳ Waiting Room: OFF';
   }
   const wrChk = $('waitingRoomSettingsCheckbox');
   if (wrChk) {
@@ -900,7 +900,7 @@ function renderParticipants() {
   renderWaitingRoom();
   const recPermBtn = $('toggleRecordPermBtn');
   if (recPermBtn) {
-    recPermBtn.textContent = state.allowParticipantRecord ? '⏺️ সবাই রেকর্ড পারবে' : '⏺️ শুধু হোস্ট রেকর্ড';
+    recPermBtn.textContent = state.allowParticipantRecord ? '⏺️ Everyone Can Record' : '⏺️ Host Only Record';
   }
   const recCheckbox = $('allowParticipantRecordCheckbox');
   if (recCheckbox) {
@@ -912,15 +912,15 @@ function renderParticipants() {
     <div class="p-row">
       <div class="avatar-circle">${escapeHtml(getInitial(p.name))}</div>
       <div class="p-info">
-        <div class="p-name">${escapeHtml(p.name)}${p.id === socket.id ? ' (আপনি)' : ''}</div>
-        <div class="p-role">${p.phone ? `📞 ${escapeHtml(p.phone)} • ` : ''}${p.isHost ? 'Host' : 'Participant'} ${p.handRaised ? '• ✋ হাত তুলেছেন' : ''}</div>
+        <div class="p-name">${escapeHtml(p.name)}${p.id === socket.id ? ' (You)' : ''}</div>
+        <div class="p-role">${p.phone ? `📞 ${escapeHtml(p.phone)} • ` : ''}${p.isHost ? 'Host' : 'Participant'} ${p.handRaised ? '• ✋ Hand Raised' : ''}</div>
       </div>
       <div class="p-actions">
         <span>${p.micOn ? '🎤' : '🔇'}</span>
         <span>${p.camOn ? '📹' : '🚫'}</span>
         ${state.isHost && p.id !== socket.id
-          ? `<button class="mute-user-btn ${p.micOn ? '' : 'muted'}" data-id="${p.id}" data-mic="${p.micOn ? '1' : '0'}">${p.micOn ? 'মিউট' : 'আনমিউট'}</button>
-             <button class="kick-btn" data-id="${p.id}">রিমুভ</button>`
+          ? `<button class="mute-user-btn ${p.micOn ? '' : 'muted'}" data-id="${p.id}" data-mic="${p.micOn ? '1' : '0'}">${p.micOn ? 'Mute' : 'Unmute'}</button>
+             <button class="kick-btn" data-id="${p.id}">Remove</button>`
           : ''}
       </div>
     </div>
@@ -933,14 +933,14 @@ function renderParticipants() {
         socket.emit('host-mute-user', { targetId });
       } else {
         socket.emit('host-request-unmute', { targetId });
-        showToast('সদস্যকে আনমিউট করার অনুরোধ পাঠানো হয়েছে।');
+        showToast('Unmute request sent to participant.');
       }
     });
   });
 
   els.participantsListContainer.querySelectorAll('.kick-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (confirm('আপনি কি নিশ্চিত এই সদস্যকে মিটিং থেকে রিমুভ করতে চান?')) {
+      if (confirm('Are you sure you want to remove this participant from the meeting?')) {
         socket.emit('host-remove-user', { targetId: btn.dataset.id });
       }
     });
@@ -966,8 +966,8 @@ function renderWaitingRoom() {
     <div class="wait-row">
       <div class="wait-name">👤 ${escapeHtml(w.name)}${w.phone ? `<br/><small style="color:#94a3b8;font-weight:400;">📞 ${escapeHtml(w.phone)}</small>` : ''}</div>
       <div class="wait-actions">
-        <button type="button" class="admit-btn" data-id="${escapeHtml(w.id)}">✓ অ্যাডমিট</button>
-        <button type="button" class="deny-btn" data-id="${escapeHtml(w.id)}">✕ বাতিল</button>
+        <button type="button" class="admit-btn" data-id="${escapeHtml(w.id)}">✓ Admit</button>
+        <button type="button" class="deny-btn" data-id="${escapeHtml(w.id)}">✕ Deny</button>
       </div>
     </div>
   `).join('');
@@ -1019,7 +1019,7 @@ function printAttendanceReport() {
   const list = state.attendance || [];
   const win = window.open('', '_blank');
   if (!win) {
-    showToast('পপ-আপ ব্লকড! ব্রাউজারে পপ-আপ অনুমতি দিন।');
+    showToast('Popup blocked! Please allow popups in your browser.');
     return;
   }
 
@@ -1149,7 +1149,7 @@ socket.on('room-joined', ({ roomId, self, locked, waitingRoomEnabled, waitingRoo
   renderParticipants();
   startMeetingTimer();
 
-  showToast(`মিটিং ${roomId}-এ জয়েন করেছেন! অটো স্ন্যাপশট ও উপস্থিতি সেভ হয়েছে।`);
+  showToast(`Joined Meeting ${roomId}! Auto snapshot & attendance saved.`);
 });
 
 socket.on('user-joined', ({ participant, attendance }) => {
@@ -1158,7 +1158,7 @@ socket.on('user-joined', ({ participant, attendance }) => {
   createOrGetVideoTile(participant, false);
   renderParticipants();
   renderAttendance();
-  showToast(`${participant.name} মিটিংয়ে জয়েন করেছেন (স্ন্যাপশট সংরক্ষিত)।`);
+  showToast(`${participant.name} joined the meeting (snapshot saved).`);
 });
 
 socket.on('attendance-updated', ({ attendance }) => {
@@ -1192,7 +1192,7 @@ socket.on('user-left', ({ socketId, name }) => {
   state.participants.delete(socketId);
   removeVideoTile(socketId);
   renderParticipants();
-  showToast(`${name || 'একজন সদস্য'} মিটিং ছেড়ে গেছেন।`);
+  showToast(`${name || 'A participant'} left the meeting.`);
 });
 
 async function flushPendingCandidates(peerId, pc) {
@@ -1264,50 +1264,50 @@ socket.on('muted-by-host', ({ exceptId }) => {
     }
     syncMediaButtons();
     updateLocalTileState();
-    showToast('হোস্ট সবাইকে মিউট করেছেন। কথা বলতে চাইলে নিচের মিউট বাটনে ক্লিক করে আনমিউট করুন।');
+    showToast('The Host muted everyone. Click the Mute/Mic button below to unmute yourself.');
   }
 });
 
 socket.on('room-lock-updated', ({ locked }) => {
   state.locked = locked;
   renderParticipants();
-  showToast(locked ? 'হোস্ট মিটিংটি লক করেছেন।' : 'মিটিংটি আনলক করা হয়েছে।');
+  showToast(locked ? 'The Host has locked the meeting.' : 'The meeting has been unlocked.');
 });
 
 socket.on('record-perm-updated', ({ allowParticipantRecord }) => {
   state.allowParticipantRecord = !!allowParticipantRecord;
   renderParticipants();
   showToast(allowParticipantRecord
-    ? 'হোস্ট সবাইকে রেকর্ডিংয়ের অনুমতি দিয়েছেন।'
-    : 'এখন শুধুমাত্র হোস্ট মিটিং রেকর্ড করতে পারবেন।');
+    ? 'The Host allowed everyone to record.'
+    : 'Only the Host can record the meeting now.');
 });
 
 socket.on('waiting-room-entered', ({ roomId }) => {
   const overlay = $('waitingRoomOverlay');
   const text = $('waitingOverlayText');
-  if (text) text.textContent = `মিটিং ${roomId}-এর ওয়েটিং রুমে আছেন। হোস্ট অ্যাডমিট করলেই আপনি সরাসরি যুক্ত হবেন...`;
+  if (text) text.textContent = `Meeting ${roomId} — You are in the Waiting Room. Please wait for the Host to admit you...`;
   if (overlay) overlay.classList.remove('hidden');
 });
 
 socket.on('waiting-room-denied', ({ message }) => {
   const overlay = $('waitingRoomOverlay');
   if (overlay) overlay.classList.add('hidden');
-  showLobbyError(message || 'হোস্ট আপনার প্রবেশের অনুরোধ বাতিল করেছেন।');
+  showLobbyError(message || 'The Host declined your request to join.');
 });
 
 socket.on('waiting-room-toggle-updated', ({ waitingRoomEnabled }) => {
   state.waitingRoomEnabled = !!waitingRoomEnabled;
   renderParticipants();
   showToast(waitingRoomEnabled
-    ? '⏳ ওয়েটিং রুম চালু করা হয়েছে।'
-    : 'ওয়েটিং রুম বন্ধ করা হয়েছে — এখন সবাই সরাসরি ঢুকতে পারবে।');
+    ? '⏳ Waiting Room enabled.'
+    : 'Waiting Room disabled — everyone can join directly.');
 });
 
 socket.on('waiting-room-updated', ({ waitingRoom, newApplicant }) => {
   state.waitingRoom = Array.isArray(waitingRoom) ? waitingRoom : [];
   renderWaitingRoom();
   if (newApplicant && newApplicant.name) {
-    showToast(`⏳ ${newApplicant.name} ওয়েটিং রুমে অপেক্ষা করছেন! (অংশগ্রহণকারী ট্যাবে দেখুন)`);
+    showToast(`⏳ ${newApplicant.name} is waiting in the Waiting Room! (Check Participants tab)`);
     if (state.isHost) switchTab('participants');
   }
 });
@@ -1321,12 +1321,12 @@ socket.on('muted-single-by-host', () => {
     syncMediaButtons();
     updateLocalTileState();
     socket.emit('toggle-state', { micOn: false });
-    showToast('হোস্ট আপনাকে মিউট করেছেন।');
+    showToast('The Host has muted you.');
   }
 });
 
 socket.on('unmute-requested-by-host', () => {
-  if (confirm('হোস্ট আপনাকে আনমিউট (মাইক চালু) করার অনুরোধ করেছেন। মাইক চালু করবেন?')) {
+  if (confirm('The Host asked you to unmute your microphone. Unmute now?')) {
     if (!state.micOn) toggleMic();
   }
 });
@@ -1334,16 +1334,16 @@ socket.on('unmute-requested-by-host', () => {
 socket.on('promoted-to-host', () => {
   state.isHost = true;
   renderParticipants();
-  showToast('আপনাকে এখন মিটিংয়ের হোস্ট করা হয়েছে।');
+  showToast('You are now the Host of this meeting.');
 });
 
 socket.on('removed-by-host', ({ message }) => {
-  alert(message || 'হোস্ট আপনাকে মিটিং থেকে রিমুভ করেছেন।');
+  alert(message || 'You have been removed from the meeting by the Host.');
   leaveMeeting();
 });
 
 socket.on('meeting-ended-by-host', ({ message }) => {
-  alert(message || 'হোস্ট সবার জন্য মিটিংটি শেষ করেছেন।');
+  alert(message || 'The Host has ended the meeting for everyone.');
   leaveMeeting();
 });
 
@@ -1437,16 +1437,16 @@ els.copyInviteBtn.addEventListener('click', async () => {
   const link = getMeetingLink(state.roomId);
   const copied = await copyTextToClipboard(link);
   if (copied) {
-    showToast(`মিটিং লিংক কপি হয়েছে: ${link}`);
+    showToast(`Meeting link copied: ${link}`);
   } else {
-    showToast(`লিংক: ${link}`);
+    showToast(`Link: ${link}`);
   }
 });
 
 els.toggleViewBtn.addEventListener('click', () => {
   state.viewMode = state.viewMode === 'grid' ? 'speaker' : 'grid';
   els.videoStage.classList.toggle('speaker-mode', state.viewMode === 'speaker');
-  els.viewModeLabel.textContent = state.viewMode === 'grid' ? 'গ্রিড ভিউ' : 'স্পিকার ভিউ';
+  els.viewModeLabel.textContent = state.viewMode === 'grid' ? 'Grid View' : 'Speaker View';
 });
 
 els.topAttendanceBtn.addEventListener('click', () => switchTab('attendance'));
@@ -1478,7 +1478,7 @@ els.attGalleryViewBtn.addEventListener('click', () => {
 els.downloadCsvBtn.addEventListener('click', () => {
   if (!state.roomId) return;
   window.location.href = `/api/room/${encodeURIComponent(state.roomId)}/attendance.csv`;
-  showToast('অ্যাটেনডেন্স CSV শীট ডাউনলোড হচ্ছে...');
+  showToast('Downloading Attendance CSV sheet...');
 });
 
 els.printReportBtn.addEventListener('click', printAttendanceReport);
@@ -1488,7 +1488,7 @@ els.retakeSnapshotBtn.addEventListener('click', () => {
   const videoEl = localTile ? localTile.querySelector('video') : null;
   const newSnap = captureSnapshot(videoEl, state.userName, state.roomId);
   socket.emit('update-snapshot', { snapshot: newSnap });
-  showToast('আপনার নতুন স্ন্যাপশট আপডেট হয়েছে!');
+  showToast('Your new snapshot has been updated!');
 });
 
 els.muteAllBtn.addEventListener('click', () => socket.emit('host-mute-all'));
@@ -1503,14 +1503,14 @@ els.chatForm.addEventListener('submit', (e) => {
 });
 
 els.leaveBtn.addEventListener('click', () => {
-  if (confirm('আপনি কি নিশ্চিত মিটিং ছাড়তে চান?')) {
+  if (confirm('Are you sure you want to leave the meeting?')) {
     leaveMeeting();
   }
 });
 
 if (els.endMeetingBtn) {
   els.endMeetingBtn.addEventListener('click', () => {
-    if (confirm('আপনি কি নিশ্চিত সবার জন্য মিটিংটি শেষ (End Meeting for All) করতে চান?')) {
+    if (confirm('Are you sure you want to end this meeting for everyone?')) {
       socket.emit('host-end-meeting');
       leaveMeeting();
     }
@@ -1583,7 +1583,7 @@ function buildGoogleCalendarUrl(sch) {
 function renderSchedules() {
   if (!schEls.list) return;
   if (!schedulesData.length) {
-    schEls.list.innerHTML = `<div class="schedule-empty">এখনো কোনো মিটিং সিডিউল করা হয়নি। উপরে <strong>“📅 মিটিং সিডিউল তৈরি করুন”</strong> বাটনে ক্লিক করে নতুন মিটিং সিডিউল করুন।</div>`;
+    schEls.list.innerHTML = `<div class="schedule-empty">No meetings scheduled yet. Click <strong>“📅 Schedule a Meeting”</strong> above to create one.</div>`;
     return;
   }
 
@@ -1592,7 +1592,7 @@ function renderSchedules() {
     const dt = new Date(sch.dateTime);
     const endMs = dt.getTime() + (Number(sch.durationMinutes) || 60) * 60000;
     const isPast = endMs < now;
-    const badgeText = isPast ? 'শেষ হয়েছে' : 'আসন্ন';
+    const badgeText = isPast ? 'Ended' : 'Upcoming';
     const dtText = isNaN(dt.getTime()) ? sch.dateTime : dt.toLocaleString('en-GB', {
       day: '2-digit',
       month: 'short',
@@ -1609,16 +1609,16 @@ function renderSchedules() {
           <span class="sch-badge ${isPast ? 'past' : ''}">${badgeText}</span>
         </div>
         <div class="sch-meta">
-          🕒 ${escapeHtml(dtText)} (${escapeHtml(sch.durationMinutes)} মিনিট)<br/>
-          🔑 মিটিং আইডি: <strong class="mono">${escapeHtml(sch.roomId)}</strong><br/>
-          👤 হোস্ট: ${escapeHtml(sch.hostName || 'Host')}
+          🕒 ${escapeHtml(dtText)} (${escapeHtml(sch.durationMinutes)} min)<br/>
+          🔑 Meeting ID: <strong class="mono">${escapeHtml(sch.roomId)}</strong><br/>
+          👤 Host: ${escapeHtml(sch.hostName || 'Host')}
         </div>
         ${sch.agenda ? `<div class="sch-agenda">${escapeHtml(sch.agenda)}</div>` : ''}
         <div class="sch-actions">
-          <button type="button" class="btn-primary sm sch-join-btn" data-room="${escapeHtml(sch.roomId)}">▶ শুরু / জয়েন</button>
-          <button type="button" class="btn-secondary sm sch-copy-btn" data-id="${escapeHtml(sch.id)}">📋 ইনভাইট কপি</button>
-          <a class="btn-secondary sm" style="text-decoration:none;display:inline-flex;align-items:center;" href="${buildGoogleCalendarUrl(sch)}" target="_blank" rel="noopener">📅 ক্যালেন্ডার</a>
-          <button type="button" class="btn-danger-sm sch-del-btn" data-id="${escapeHtml(sch.id)}" title="মুছে ফেলুন">🗑</button>
+          <button type="button" class="btn-primary sm sch-join-btn" data-room="${escapeHtml(sch.roomId)}">▶ Start / Join</button>
+          <button type="button" class="btn-secondary sm sch-copy-btn" data-id="${escapeHtml(sch.id)}">📋 Copy Invite</button>
+          <a class="btn-secondary sm" style="text-decoration:none;display:inline-flex;align-items:center;" href="${buildGoogleCalendarUrl(sch)}" target="_blank" rel="noopener">📅 Calendar</a>
+          <button type="button" class="btn-danger-sm sch-del-btn" data-id="${escapeHtml(sch.id)}" title="Delete">🗑</button>
         </div>
       </div>
     `;
@@ -1628,7 +1628,7 @@ function renderSchedules() {
     btn.addEventListener('click', () => {
       els.roomIdInput.value = btn.dataset.room;
       els.userNameInput.focus();
-      showToast(`মিটিং আইডি ${btn.dataset.room} বসানো হয়েছে — নাম লিখে জয়েন করুন!`);
+      showToast(`Meeting ID ${btn.dataset.room} loaded — enter your name & mobile number to join!`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     });
   });
@@ -1640,37 +1640,37 @@ function renderSchedules() {
       const dt = new Date(sch.dateTime).toLocaleString('en-GB', { hour12: true });
       const link = getMeetingLink(sch.roomId);
       const text = [
-        `📅 WALMEET মিটিং ইনভাইটেশন`,
-        `বিষয়: ${sch.title}`,
-        `সময়: ${dt} (${sch.durationMinutes} মিনিট)`,
-        `হোস্ট: ${sch.hostName || 'Host'}`,
-        `মিটিং আইডি: ${sch.roomId}`,
-        `জয়েন লিংক: ${link}`,
-        sch.agenda ? `নোট: ${sch.agenda}` : ''
+        `📅 WALMEET Meeting Invitation`,
+        `Topic: ${sch.title}`,
+        `Time: ${dt} (${sch.durationMinutes} min)`,
+        `Host: ${sch.hostName || 'Host'}`,
+        `Meeting ID: ${sch.roomId}`,
+        `Join Link: ${link}`,
+        sch.agenda ? `Notes: ${sch.agenda}` : ''
       ].filter(Boolean).join('\n');
 
       const copied = await copyTextToClipboard(text);
       if (copied) {
         const orig = btn.innerHTML;
-        btn.innerHTML = '✅ কপি হয়েছে!';
-        showToast('ইনভাইটেশন ও পাবলিক লিংক কপি হয়েছে! WhatsApp/Messenger-এ পেস্ট করুন।');
+        btn.innerHTML = '✅ Copied!';
+        showToast('Invitation & public link copied! Paste in WhatsApp/Messenger.');
         setTimeout(() => { btn.innerHTML = orig; }, 2200);
       } else {
-        showToast(`জয়েন লিংক: ${link}`);
+        showToast(`Join Link: ${link}`);
       }
     });
   });
 
   schEls.list.querySelectorAll('.sch-del-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!confirm('এই সিডিউলটি মুছে ফেলতে চান?')) return;
+      if (!confirm('Delete this scheduled meeting?')) return;
       try {
         await fetch(`/api/schedules/${encodeURIComponent(btn.dataset.id)}`, { method: 'DELETE' });
         schedulesData = schedulesData.filter((s) => s.id !== btn.dataset.id);
         renderSchedules();
-        showToast('সিডিউল মুছে ফেলা হয়েছে।');
+        showToast('Schedule deleted.');
       } catch {
-        showToast('সিডিউল মুছতে সমস্যা হয়েছে।');
+        showToast('Could not delete schedule.');
       }
     });
   });
@@ -1721,15 +1721,15 @@ if (schEls.form) {
       });
       const data = await res.json();
       if (!res.ok) {
-        schEls.error.textContent = data.error || 'সিডিউল সেভ করা যায়নি।';
+        schEls.error.textContent = data.error || 'Could not save schedule.';
         schEls.error.classList.remove('hidden');
         return;
       }
       closeScheduleModal();
-      showToast(`"${payload.title}" সিডিউল সেভ হয়েছে!`);
+      showToast(`"${payload.title}" schedule saved!`);
       await loadSchedules();
     } catch {
-      schEls.error.textContent = 'সার্ভারে কানেক্ট করা যায়নি।';
+      schEls.error.textContent = 'Could not connect to server.';
       schEls.error.classList.remove('hidden');
     }
   });
@@ -1786,7 +1786,7 @@ function applyProfileToUI() {
     els.previewAvatarLetter.textContent = getInitial(userProfile.name);
   }
   if (profileEls.headerLabel) {
-    profileEls.headerLabel.textContent = userProfile.name ? userProfile.name.split(' ')[0] : 'প্রোফাইল';
+    profileEls.headerLabel.textContent = userProfile.name ? userProfile.name.split(' ')[0] : 'Profile';
   }
   if (userProfile.photo) {
     if (profileEls.headerImg) {
@@ -1882,7 +1882,7 @@ if (profileEls.form) {
     }
     applyProfileToUI();
     closeProfileModal();
-    showToast('প্রোফাইল সফলভাবে সেভ হয়েছে!');
+    showToast('Profile saved successfully!');
   });
 }
 
@@ -1920,13 +1920,13 @@ async function populateDevices() {
       const cur = sel.value;
       sel.innerHTML = list.length
         ? list.map((d, i) => `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || `${fallback} ${i + 1}`)}</option>`).join('')
-        : `<option value="">${fallback} পাওয়া যায়নি</option>`;
+        : `<option value="">${fallback} not found</option>`;
       if (cur && list.some((d) => d.deviceId === cur)) sel.value = cur;
     };
 
-    fill(setEls.micSelect, mics, 'মাইক্রোফোন');
-    fill(setEls.speakerSelect, speakers, 'স্পিকার');
-    fill(setEls.camSelect, cams, 'ক্যামেরা');
+    fill(setEls.micSelect, mics, 'Microphone');
+    fill(setEls.speakerSelect, speakers, 'Speaker');
+    fill(setEls.camSelect, cams, 'Camera');
   } catch (err) {
     console.warn('Enumerate devices error:', err);
   }
@@ -1983,9 +1983,9 @@ function playTestChime() {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.56);
-    showToast('স্পিকার টেস্ট সাউন্ড বাজছে...');
+    showToast('Playing speaker test sound...');
   } catch {
-    showToast('স্পিকার টেস্ট চালানো যায়নি।');
+    showToast('Could not play speaker test sound.');
   }
 }
 
@@ -2024,9 +2024,9 @@ async function switchMediaDevice(kind, deviceId) {
     } else {
       startMicMeter();
     }
-    showToast(kind === 'audio' ? 'মাইক্রোফোন পরিবর্তন হয়েছে।' : 'ক্যামেরা পরিবর্তন হয়েছে।');
+    showToast(kind === 'audio' ? 'Microphone switched.' : 'Camera switched.');
   } catch {
-    showToast('ডিভাইস পরিবর্তন করা যায়নি।');
+    showToast('Could not switch device.');
   }
 }
 
@@ -2062,7 +2062,7 @@ if (setEls.speakerSelect) {
         el.setSinkId(sinkId).catch(() => {});
       }
     });
-    showToast('স্পিকার নির্বাচন আপডেট হয়েছে।');
+    showToast('Speaker output updated.');
   });
 }
 if (setEls.mirrorCheckbox) {

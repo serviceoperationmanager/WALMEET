@@ -1,6 +1,6 @@
 {
   "id": "/",
-  "name": "WALMEET - ভিডিও মিটিং ও অ্যাটেনডেন্স",
+  "name": "WALMEET - Video Meeting & Attendance",
   "short_name": "WALMEET",
   "description": "Free Zoom-like video meeting app with automatic join snapshot and attendance sheet generator for mobile and PC.",
   "start_url": "/",
