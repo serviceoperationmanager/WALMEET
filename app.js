@@ -134,6 +134,7 @@ const els = {
   chatBtn: $('chatBtn'),
   attendanceBtn: $('attendanceBtn'),
   leaveBtn: $('leaveBtn'),
+  endMeetingBtn: $('endMeetingBtn'),
 
   snapshotModal: $('snapshotModal'),
   closeSnapshotModal: $('closeSnapshotModal'),
@@ -882,6 +883,9 @@ function renderParticipants() {
   els.participantsCountBar.textContent = arr.length;
 
   els.hostControlsBar.classList.toggle('hidden', !state.isHost);
+  if (els.endMeetingBtn) {
+    els.endMeetingBtn.classList.toggle('hidden', !state.isHost);
+  }
   els.toggleLockBtn.textContent = state.locked ? '🔓 আনলক করুন' : '🔒 মিটিং লক';
   els.lockBadge.classList.toggle('hidden', !state.locked);
   const wrBtn = $('toggleWaitingRoomBtn');
@@ -1338,6 +1342,11 @@ socket.on('removed-by-host', ({ message }) => {
   leaveMeeting();
 });
 
+socket.on('meeting-ended-by-host', ({ message }) => {
+  alert(message || 'হোস্ট সবার জন্য মিটিংটি শেষ করেছেন।');
+  leaveMeeting();
+});
+
 // ========== UI EVENT LISTENERS ==========
 els.userNameInput.addEventListener('input', () => {
   els.previewAvatarLetter.textContent = getInitial(els.userNameInput.value);
@@ -1498,6 +1507,15 @@ els.leaveBtn.addEventListener('click', () => {
     leaveMeeting();
   }
 });
+
+if (els.endMeetingBtn) {
+  els.endMeetingBtn.addEventListener('click', () => {
+    if (confirm('আপনি কি নিশ্চিত সবার জন্য মিটিংটি শেষ (End Meeting for All) করতে চান?')) {
+      socket.emit('host-end-meeting');
+      leaveMeeting();
+    }
+  });
+}
 
 els.closeSnapshotModal.addEventListener('click', () => els.snapshotModal.classList.add('hidden'));
 els.snapshotModal.querySelector('.modal-backdrop').addEventListener('click', () => els.snapshotModal.classList.add('hidden'));

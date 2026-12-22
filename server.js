@@ -565,6 +565,41 @@ io.on('connection', (socket) => {
     }
   });
 
+  socket.on('host-end-meeting', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    const endTime = new Date().toISOString();
+    room.attendance.forEach((rec) => {
+      if (rec.status === 'Present' && !rec.leaveTime) {
+        rec.status = 'Left';
+        rec.leaveTime = endTime;
+      }
+    });
+
+    // Notify everyone in room and waiting room that meeting ended
+    io.to(currentRoomId).emit('meeting-ended-by-host', {
+      message: 'হোস্ট সবার জন্য মিটিংটি শেষ করেছেন।'
+    });
+
+    room.waitingRoom.forEach((_, wid) => {
+      io.to(wid).emit('waiting-room-denied', {
+        message: 'হোস্ট মিটিংটি শেষ করেছেন।'
+      });
+    });
+
+    const memberIds = Array.from(room.participants.keys());
+    memberIds.forEach((sid) => {
+      const s = io.sockets.sockets.get(sid);
+      if (s) s.leave(currentRoomId);
+    });
+    room.participants.clear();
+    room.waitingRoom.clear();
+    room.hostId = null;
+    currentRoomId = null;
+  });
+
   function handleLeave(leavingSocket, roomId) {
     if (!roomId) return;
     const room = rooms.get(roomId);

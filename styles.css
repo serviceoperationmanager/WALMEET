@@ -1495,6 +1495,17 @@ textarea:focus {
   background: #dc2626;
 }
 
+.ctrl-btn.end-all {
+  background: #991b1b;
+  border-color: #dc2626;
+  color: #fff;
+  font-weight: 700;
+}
+
+.ctrl-btn.end-all:hover {
+  background: #7f1d1d;
+}
+
 .ctrl-icon {
   font-size: 1.15rem;
   line-height: 1;
