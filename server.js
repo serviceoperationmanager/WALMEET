@@ -1,0 +1,407 @@
+const express = require('express');
+const http = require('http');
+const { Server } = require('socket.io');
+const cors = require('cors');
+const path = require('path');
+
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: { origin: '*', methods: ['GET', 'POST'] },
+  maxHttpBufferSize: 10 * 1024 * 1024 // 10MB for snapshots
+});
+
+app.use(cors());
+app.use(express.json({ limit: '10mb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// In-memory store for meetings (persists while server runs)
+// Structure: roomId -> { hostId, locked, createdAt, participants: Map, attendance: [], chat: [] }
+const rooms = new Map();
+
+function getOrCreateRoom(roomId) {
+  if (!rooms.has(roomId)) {
+    rooms.set(roomId, {
+      id: roomId,
+      hostId: null,
+      locked: false,
+      createdAt: new Date().toISOString(),
+      participants: new Map(), // socketId -> info
+      attendance: [], // array of attendance record objects
+      chat: [] // array of chat messages
+    });
+  }
+  return rooms.get(roomId);
+}
+
+function formatDuration(ms) {
+  if (!ms || ms < 0) return '0s';
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function csvEscape(val) {
+  const str = String(val ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function sanitizeAttendanceList(room) {
+  return room.attendance.map((rec) => {
+    const endTime = rec.leaveTime ? new Date(rec.leaveTime).getTime() : Date.now();
+    const startTime = new Date(rec.joinTime).getTime();
+    return {
+      ...rec,
+      durationMs: Math.max(0, endTime - startTime),
+      durationFormatted: formatDuration(endTime - startTime)
+    };
+  });
+}
+
+// REST API: Room summary
+app.get('/api/rooms', (req, res) => {
+  const summary = [];
+  rooms.forEach((room) => {
+    summary.push({
+      roomId: room.id,
+      activeParticipants: room.participants.size,
+      totalAttendanceRecords: room.attendance.length,
+      locked: room.locked,
+      createdAt: room.createdAt
+    });
+  });
+  res.json({ rooms: summary });
+});
+
+// REST API: Attendance JSON
+app.get('/api/room/:roomId/attendance', (req, res) => {
+  const room = rooms.get(req.params.roomId);
+  if (!room) {
+    return res.json({ roomId: req.params.roomId, attendance: [] });
+  }
+  res.json({
+    roomId: room.id,
+    createdAt: room.createdAt,
+    attendance: sanitizeAttendanceList(room)
+  });
+});
+
+// REST API: Download Attendance CSV (UTF-8 BOM for Bengali support in Excel/Sheets)
+app.get('/api/room/:roomId/attendance.csv', (req, res) => {
+  const roomId = req.params.roomId;
+  const room = rooms.get(roomId);
+  const records = room ? sanitizeAttendanceList(room) : [];
+
+  const headers = [
+    'SL',
+    'Name',
+    'Role',
+    'Status',
+    'Join Time',
+    'Leave Time',
+    'Duration',
+    'Snapshot Captured'
+  ];
+
+  const rows = records.map((rec, idx) => [
+    idx + 1,
+    rec.name,
+    rec.role,
+    rec.status,
+    new Date(rec.joinTime).toLocaleString('en-GB', { hour12: true }),
+    rec.leaveTime ? new Date(rec.leaveTime).toLocaleString('en-GB', { hour12: true }) : 'In Meeting',
+    rec.durationFormatted,
+    rec.snapshot ? 'Yes' : 'No'
+  ]);
+
+  const csvContent = '\uFEFF' + [
+    headers.map(csvEscape).join(','),
+    ...rows.map((row) => row.map(csvEscape).join(','))
+  ].join('\r\n');
+
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="attendance-${roomId}.csv"`);
+  res.send(csvContent);
+});
+
+// Socket.IO signaling & meeting state
+io.on('connection', (socket) => {
+  let currentRoomId = null;
+
+  socket.on('join-room', ({ roomId, userName, isHost, micOn, camOn, snapshot }) => {
+    const cleanRoomId = String(roomId || '').trim().toUpperCase();
+    const cleanName = String(userName || 'Guest').trim().slice(0, 60);
+    if (!cleanRoomId) {
+      socket.emit('join-error', { message: 'সঠিক মিটিং আইডি দিন।' });
+      return;
+    }
+
+    const room = getOrCreateRoom(cleanRoomId);
+
+    if (room.locked && !isHost) {
+      socket.emit('join-error', { message: 'এই মিটিংটি হোস্ট লক করে রেখেছেন।' });
+      return;
+    }
+
+    currentRoomId = cleanRoomId;
+    socket.join(cleanRoomId);
+
+    // Assign host if explicitly requested and no host yet, or first participant
+    const assignedHost = (!room.hostId && (isHost || room.participants.size === 0));
+    if (assignedHost) {
+      room.hostId = socket.id;
+    }
+
+    const joinTime = new Date().toISOString();
+    const recordId = `${socket.id}-${Date.now()}`;
+
+    const participant = {
+      id: socket.id,
+      recordId,
+      name: cleanName,
+      isHost: assignedHost,
+      micOn: micOn !== false,
+      camOn: camOn !== false,
+      handRaised: false,
+      isSharingScreen: false,
+      joinTime,
+      snapshot: snapshot || null
+    };
+
+    room.participants.set(socket.id, participant);
+
+    // Add attendance record
+    const attendanceRecord = {
+      recordId,
+      socketId: socket.id,
+      name: cleanName,
+      role: assignedHost ? 'Host' : 'Participant',
+      status: 'Present',
+      joinTime,
+      leaveTime: null,
+      snapshot: snapshot || null
+    };
+    room.attendance.push(attendanceRecord);
+
+    // Send initial room state to the joining user
+    socket.emit('room-joined', {
+      roomId: cleanRoomId,
+      self: participant,
+      locked: room.locked,
+      participants: Array.from(room.participants.values()).filter((p) => p.id !== socket.id),
+      chat: room.chat.slice(-100),
+      attendance: sanitizeAttendanceList(room)
+    });
+
+    // Notify everyone else in the room
+    socket.to(cleanRoomId).emit('user-joined', {
+      participant,
+      attendance: sanitizeAttendanceList(room)
+    });
+
+    // Broadcast updated attendance to all including self
+    io.to(cleanRoomId).emit('attendance-updated', {
+      attendance: sanitizeAttendanceList(room)
+    });
+  });
+
+  // Update snapshot (e.g. captured right after stream settles or retaken)
+  socket.on('update-snapshot', ({ snapshot }) => {
+    if (!currentRoomId || !snapshot) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+
+    const participant = room.participants.get(socket.id);
+    if (participant) {
+      participant.snapshot = snapshot;
+      const rec = room.attendance.find((r) => r.recordId === participant.recordId);
+      if (rec) {
+        rec.snapshot = snapshot;
+      }
+      io.to(currentRoomId).emit('attendance-updated', {
+        attendance: sanitizeAttendanceList(room)
+      });
+    }
+  });
+
+  // WebRTC Signaling
+  socket.on('webrtc-offer', ({ to, offer }) => {
+    io.to(to).emit('webrtc-offer', { from: socket.id, offer });
+  });
+
+  socket.on('webrtc-answer', ({ to, answer }) => {
+    io.to(to).emit('webrtc-answer', { from: socket.id, answer });
+  });
+
+  socket.on('webrtc-ice-candidate', ({ to, candidate }) => {
+    io.to(to).emit('webrtc-ice-candidate', { from: socket.id, candidate });
+  });
+
+  // Media / UI State toggles
+  socket.on('toggle-state', ({ micOn, camOn, handRaised, isSharingScreen }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+    const p = room.participants.get(socket.id);
+    if (!p) return;
+
+    if (typeof micOn === 'boolean') p.micOn = micOn;
+    if (typeof camOn === 'boolean') p.camOn = camOn;
+    if (typeof handRaised === 'boolean') p.handRaised = handRaised;
+    if (typeof isSharingScreen === 'boolean') p.isSharingScreen = isSharingScreen;
+
+    io.to(currentRoomId).emit('participant-updated', { participant: p });
+  });
+
+  // Emoji Reactions
+  socket.on('send-reaction', ({ emoji }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+    const p = room.participants.get(socket.id);
+    io.to(currentRoomId).emit('reaction', {
+      from: socket.id,
+      name: p ? p.name : 'Guest',
+      emoji: String(emoji || '👍').slice(0, 8)
+    });
+  });
+
+  // Chat messages
+  socket.on('chat-message', ({ text }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room) return;
+    const cleanText = String(text || '').trim().slice(0, 1000);
+    if (!cleanText) return;
+
+    const p = room.participants.get(socket.id);
+    const msg = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      senderId: socket.id,
+      senderName: p ? p.name : 'Guest',
+      isHost: p ? p.isHost : false,
+      text: cleanText,
+      timestamp: new Date().toISOString()
+    };
+    room.chat.push(msg);
+    if (room.chat.length > 500) room.chat.shift();
+
+    io.to(currentRoomId).emit('chat-message', msg);
+  });
+
+  // Host Controls
+  socket.on('host-mute-all', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.participants.forEach((p, id) => {
+      if (id !== socket.id) {
+        p.micOn = false;
+      }
+    });
+    io.to(currentRoomId).emit('muted-by-host', { exceptId: socket.id });
+    io.to(currentRoomId).emit('participants-sync', {
+      participants: Array.from(room.participants.values())
+    });
+  });
+
+  socket.on('host-toggle-lock', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.locked = !room.locked;
+    io.to(currentRoomId).emit('room-lock-updated', { locked: room.locked });
+  });
+
+  socket.on('host-remove-user', ({ targetId }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id || targetId === socket.id) return;
+
+    io.to(targetId).emit('removed-by-host', {
+      message: 'হোস্ট আপনাকে মিটিং থেকে রিমুভ করেছেন।'
+    });
+    const targetSocket = io.sockets.sockets.get(targetId);
+    if (targetSocket) {
+      handleLeave(targetSocket, currentRoomId);
+      targetSocket.leave(currentRoomId);
+    }
+  });
+
+  function handleLeave(leavingSocket, roomId) {
+    if (!roomId) return;
+    const room = rooms.get(roomId);
+    if (!room) return;
+
+    const p = room.participants.get(leavingSocket.id);
+    if (!p) return;
+
+    const leaveTime = new Date().toISOString();
+    const rec = room.attendance.find((r) => r.recordId === p.recordId);
+    if (rec) {
+      rec.status = 'Left';
+      rec.leaveTime = leaveTime;
+    }
+
+    room.participants.delete(leavingSocket.id);
+
+    // Reassign host if host left and others remain
+    if (room.hostId === leavingSocket.id) {
+      const next = room.participants.values().next().value;
+      if (next) {
+        room.hostId = next.id;
+        next.isHost = true;
+        io.to(roomId).emit('participant-updated', { participant: next });
+        io.to(next.id).emit('promoted-to-host');
+      } else {
+        room.hostId = null;
+      }
+    }
+
+    leavingSocket.to(roomId).emit('user-left', {
+      socketId: leavingSocket.id,
+      name: p.name
+    });
+
+    io.to(roomId).emit('attendance-updated', {
+      attendance: sanitizeAttendanceList(room)
+    });
+  }
+
+  socket.on('leave-room', () => {
+    if (currentRoomId) {
+      handleLeave(socket, currentRoomId);
+      socket.leave(currentRoomId);
+      currentRoomId = null;
+    }
+  });
+
+  socket.on('disconnect', () => {
+    if (currentRoomId) {
+      handleLeave(socket, currentRoomId);
+      currentRoomId = null;
+    }
+  });
+});
+
+// Fallback route to index.html for shareable meeting links
+app.get('/meeting/:roomId', (req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+const PORT = process.env.PORT || 3000;
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`\n========================================`);
+  console.log(`  WALMEET Server Running!`);
+  console.log(`  Local:   http://localhost:${PORT}`);
+  console.log(`========================================\n`);
+});
