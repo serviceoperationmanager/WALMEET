@@ -1,0 +1,10 @@
+{
+  "name": "WALMEET - ভিডিও মিটিং ও অ্যাটেনডেন্স",
+  "short_name": "WALMEET",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f19",
+  "theme_color": "#2563eb",
+  "orientation": "any",
+  "icons": []
+}

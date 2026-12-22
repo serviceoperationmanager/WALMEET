@@ -1,0 +1,1170 @@
+/* WALMEET Client Application
+ * Features: WebRTC video/audio, screen share, recording, chat, reactions,
+ *           host controls, automatic join snapshot, and attendance sheet export.
+ */
+
+const socket = io();
+
+// App State
+const state = {
+  roomId: '',
+  userName: '',
+  isHost: false,
+  locked: false,
+  micOn: true,
+  camOn: true,
+  handRaised: false,
+  isSharingScreen: false,
+  isRecording: false,
+  viewMode: 'grid', // 'grid' | 'speaker'
+  activeTab: 'attendance',
+  attSubView: 'list', // 'list' | 'gallery'
+  unreadChat: 0,
+  localStream: null,
+  screenStream: null,
+  peers: new Map(), // socketId -> RTCPeerConnection
+  participants: new Map(), // socketId -> participant object
+  attendance: [],
+  chat: [],
+  meetingStartTime: null,
+  timerInterval: null,
+  mediaRecorder: null,
+  recordedChunks: []
+};
+
+const ICE_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ]
+};
+
+// DOM References
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  lobbyView: $('lobbyView'),
+  meetingView: $('meetingView'),
+  previewVideo: $('previewVideo'),
+  previewAvatarFallback: $('previewAvatarFallback'),
+  previewAvatarLetter: $('previewAvatarLetter'),
+  previewFallbackText: $('previewFallbackText'),
+  previewMicBtn: $('previewMicBtn'),
+  previewCamBtn: $('previewCamBtn'),
+  userNameInput: $('userNameInput'),
+  roomIdInput: $('roomIdInput'),
+  generateRoomBtn: $('generateRoomBtn'),
+  hostCheckbox: $('hostCheckbox'),
+  joinBtn: $('joinBtn'),
+  lobbyError: $('lobbyError'),
+
+  activeRoomIdDisplay: $('activeRoomIdDisplay'),
+  copyInviteBtn: $('copyInviteBtn'),
+  meetingTimer: $('meetingTimer'),
+  recordingBadge: $('recordingBadge'),
+  lockBadge: $('lockBadge'),
+  toggleViewBtn: $('toggleViewBtn'),
+  viewModeLabel: $('viewModeLabel'),
+  topAttendanceBtn: $('topAttendanceBtn'),
+  attendanceCountTop: $('attendanceCountTop'),
+
+  videoStage: $('videoStage'),
+  videoGrid: $('videoGrid'),
+  reactionOverlay: $('reactionOverlay'),
+  sidePanel: $('sidePanel'),
+  closeSidePanelBtn: $('closeSidePanelBtn'),
+
+  participantsCountTab: $('participantsCountTab'),
+  participantsCountBar: $('participantsCountBar'),
+  chatUnreadBadge: $('chatUnreadBadge'),
+
+  statTotal: $('statTotal'),
+  statPresent: $('statPresent'),
+  statLeft: $('statLeft'),
+  downloadCsvBtn: $('downloadCsvBtn'),
+  printReportBtn: $('printReportBtn'),
+  retakeSnapshotBtn: $('retakeSnapshotBtn'),
+  attListViewBtn: $('attListViewBtn'),
+  attGalleryViewBtn: $('attGalleryViewBtn'),
+  attendanceListContainer: $('attendanceListContainer'),
+  snapshotGalleryContainer: $('snapshotGalleryContainer'),
+
+  hostControlsBar: $('hostControlsBar'),
+  muteAllBtn: $('muteAllBtn'),
+  toggleLockBtn: $('toggleLockBtn'),
+  participantsListContainer: $('participantsListContainer'),
+
+  chatMessages: $('chatMessages'),
+  chatForm: $('chatForm'),
+  chatInput: $('chatInput'),
+
+  micBtn: $('micBtn'),
+  camBtn: $('camBtn'),
+  shareBtn: $('shareBtn'),
+  recordBtn: $('recordBtn'),
+  handBtn: $('handBtn'),
+  reactionBtn: $('reactionBtn'),
+  reactionMenu: $('reactionMenu'),
+  participantsBtn: $('participantsBtn'),
+  chatBtn: $('chatBtn'),
+  attendanceBtn: $('attendanceBtn'),
+  leaveBtn: $('leaveBtn'),
+
+  snapshotModal: $('snapshotModal'),
+  closeSnapshotModal: $('closeSnapshotModal'),
+  modalSnapshotImg: $('modalSnapshotImg'),
+  modalSnapshotName: $('modalSnapshotName'),
+  modalSnapshotTime: $('modalSnapshotTime'),
+  downloadSnapshotLink: $('downloadSnapshotLink'),
+
+  snapshotCanvas: $('snapshotCanvas'),
+  toastContainer: $('toastContainer')
+};
+
+// Utility Functions
+function generateRoomId() {
+  const num = Math.floor(1000 + Math.random() * 9000);
+  return `MTG-${num}`;
+}
+
+function getInitial(name) {
+  const trimmed = String(name || 'G').trim();
+  return trimmed ? trimmed[0].toUpperCase() : 'G';
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = String(str ?? '');
+  return div.innerHTML;
+}
+
+function formatTime(iso) {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleTimeString('bn-BD', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
+  } catch {
+    return new Date(iso).toLocaleTimeString();
+  }
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '-';
+  return new Date(iso).toLocaleString('en-GB', { hour12: true });
+}
+
+function showToast(message) {
+  const toast = document.createElement('div');
+  toast.className = 'toast';
+  toast.textContent = message;
+  els.toastContainer.appendChild(toast);
+  setTimeout(() => toast.remove(), 3300);
+}
+
+function showLobbyError(msg) {
+  els.lobbyError.textContent = msg;
+  els.lobbyError.classList.remove('hidden');
+}
+
+function hideLobbyError() {
+  els.lobbyError.classList.add('hidden');
+}
+
+// Initialize Lobby from URL path (/meeting/MTG-1234) or query param
+function initLobby() {
+  const pathMatch = window.location.pathname.match(/\/meeting\/([^/]+)/i);
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlRoom = (pathMatch && pathMatch[1]) || urlParams.get('room');
+
+  els.roomIdInput.value = urlRoom ? urlRoom.toUpperCase() : generateRoomId();
+  if (urlRoom) {
+    els.hostCheckbox.checked = false;
+  }
+
+  const savedName = localStorage.getItem('walmeet_name');
+  if (savedName) {
+    els.userNameInput.value = savedName;
+    els.previewAvatarLetter.textContent = getInitial(savedName);
+  }
+
+  startPreviewMedia();
+}
+
+async function startPreviewMedia() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    els.previewFallbackText.textContent = 'এই ব্রাউজারে ক্যামেরা সাপোর্ট পাওয়া যায়নি (HTTPS প্রয়োজন হতে পারে)';
+    els.previewAvatarFallback.classList.remove('hidden');
+    state.camOn = false;
+    state.micOn = false;
+    syncMediaButtons();
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      audio: true
+    });
+    state.localStream = stream;
+    els.previewVideo.srcObject = stream;
+    els.previewAvatarFallback.classList.add('hidden');
+    state.camOn = true;
+    state.micOn = true;
+  } catch (err) {
+    // Fallback to audio-only if camera fails
+    try {
+      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      state.localStream = audioStream;
+      state.camOn = false;
+      state.micOn = true;
+      els.previewFallbackText.textContent = 'ক্যামেরা পাওয়া যায়নি (শুধু অডিও চালু)';
+      els.previewAvatarFallback.classList.remove('hidden');
+    } catch {
+      state.camOn = false;
+      state.micOn = false;
+      els.previewFallbackText.textContent = 'ক্যামেরা/মাইক অ্যাক্সেস পাওয়া যায়নি (ডেমো মোডে জয়েন করা যাবে)';
+      els.previewAvatarFallback.classList.remove('hidden');
+    }
+  }
+  syncMediaButtons();
+}
+
+function syncMediaButtons() {
+  els.previewMicBtn.classList.toggle('off', !state.micOn);
+  els.previewCamBtn.classList.toggle('off', !state.camOn);
+  els.micBtn.classList.toggle('off', !state.micOn);
+  els.camBtn.classList.toggle('off', !state.camOn);
+  els.micBtn.querySelector('.ctrl-label').textContent = state.micOn ? 'মাইক' : 'মিউট';
+  els.camBtn.querySelector('.ctrl-label').textContent = state.camOn ? 'ক্যামেরা' : 'অফ';
+
+  if (els.lobbyView && !els.lobbyView.classList.contains('hidden')) {
+    const hasVideo = state.localStream && state.localStream.getVideoTracks().length > 0 && state.camOn;
+    els.previewAvatarFallback.classList.toggle('hidden', !!hasVideo);
+  }
+}
+
+function toggleMic() {
+  state.micOn = !state.micOn;
+  if (state.localStream) {
+    state.localStream.getAudioTracks().forEach((t) => { t.enabled = state.micOn; });
+  }
+  syncMediaButtons();
+  updateLocalTileState();
+  if (state.roomId) {
+    socket.emit('toggle-state', { micOn: state.micOn });
+  }
+}
+
+function toggleCam() {
+  state.camOn = !state.camOn;
+  if (state.localStream) {
+    state.localStream.getVideoTracks().forEach((t) => { t.enabled = state.camOn; });
+  }
+  syncMediaButtons();
+  updateLocalTileState();
+  if (state.roomId) {
+    socket.emit('toggle-state', { camOn: state.camOn });
+  }
+}
+
+// ========== AUTOMATIC JOIN SNAPSHOT ==========
+function captureSnapshot(videoEl, userName, roomId) {
+  const canvas = els.snapshotCanvas;
+  const ctx = canvas.getContext('2d');
+  const w = canvas.width;
+  const h = canvas.height;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const hasLiveVideo =
+    videoEl &&
+    videoEl.readyState >= 2 &&
+    videoEl.videoWidth > 0 &&
+    state.camOn;
+
+  if (hasLiveVideo) {
+    // Draw mirrored webcam frame centered
+    ctx.save();
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+    ctx.drawImage(videoEl, 0, 0, w, h);
+    ctx.restore();
+  } else {
+    // Generate clean avatar snapshot when camera is off/unavailable
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#1e3a8a');
+    grad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(w / 2, h / 2 - 20, 86, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 84px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(getInitial(userName), w / 2, h / 2 - 18);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    ctx.font = '600 20px Inter, sans-serif';
+    ctx.fillText('Camera Off / Unavailable', w / 2, h / 2 + 100);
+  }
+
+  // Watermark bottom bar
+  ctx.fillStyle = 'rgba(7, 10, 18, 0.78)';
+  ctx.fillRect(0, h - 62, w, 62);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 20px Inter, sans-serif';
+  ctx.fillText(`${userName || 'Guest'}`, 18, h - 34);
+
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = '500 14px Inter, sans-serif';
+  const nowStr = new Date().toLocaleString('en-GB', { hour12: true });
+  ctx.fillText(`Meeting: ${roomId}  •  Snapshot: ${nowStr}`, 18, h - 13);
+
+  // Badge top-right
+  ctx.fillStyle = 'rgba(16, 185, 129, 0.9)';
+  ctx.fillRect(w - 138, 14, 124, 28);
+  ctx.fillStyle = '#052e16';
+  ctx.font = 'bold 12px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('JOIN SNAPSHOT', w - 76, 32);
+
+  return canvas.toDataURL('image/jpeg', 0.72);
+}
+
+// ========== JOIN / LEAVE MEETING ==========
+function joinMeeting() {
+  const userName = els.userNameInput.value.trim();
+  const roomId = (els.roomIdInput.value.trim() || generateRoomId()).toUpperCase();
+
+  if (!userName) {
+    showLobbyError('অনুগ্রহ করে আপনার নাম লিখুন।');
+    els.userNameInput.focus();
+    return;
+  }
+
+  hideLobbyError();
+  localStorage.setItem('walmeet_name', userName);
+
+  state.userName = userName;
+  state.roomId = roomId;
+
+  // Capture automatic join snapshot immediately
+  const snapshot = captureSnapshot(els.previewVideo, userName, roomId);
+
+  socket.emit('join-room', {
+    roomId,
+    userName,
+    isHost: els.hostCheckbox.checked,
+    micOn: state.micOn,
+    camOn: state.camOn,
+    snapshot
+  });
+}
+
+function startMeetingTimer() {
+  state.meetingStartTime = Date.now();
+  clearInterval(state.timerInterval);
+  state.timerInterval = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - state.meetingStartTime) / 1000);
+    const h = Math.floor(elapsed / 3600);
+    const m = Math.floor((elapsed % 3600) / 60);
+    const s = elapsed % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    els.meetingTimer.textContent = h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }, 1000);
+}
+
+function leaveMeeting() {
+  if (state.isRecording) stopRecording();
+  if (state.isSharingScreen) stopScreenShare();
+
+  socket.emit('leave-room');
+  clearInterval(state.timerInterval);
+
+  state.peers.forEach((pc) => pc.close());
+  state.peers.clear();
+  state.participants.clear();
+  state.attendance = [];
+  state.chat = [];
+  state.unreadChat = 0;
+  state.roomId = '';
+
+  els.videoGrid.innerHTML = '';
+  els.chatMessages.innerHTML = '';
+  els.meetingView.classList.add('hidden');
+  els.lobbyView.classList.remove('hidden');
+
+  if (state.localStream) {
+    els.previewVideo.srcObject = state.localStream;
+  }
+  showToast('আপনি মিটিং থেকে বের হয়েছেন।');
+}
+
+// ========== VIDEO TILES & GRID ==========
+function updateGridLayoutClass() {
+  const count = els.videoGrid.children.length;
+  els.videoGrid.classList.remove('count-1', 'count-2', 'count-3', 'count-4', 'count-many');
+  if (count <= 1) els.videoGrid.classList.add('count-1');
+  else if (count === 2) els.videoGrid.classList.add('count-2');
+  else if (count === 3) els.videoGrid.classList.add('count-3');
+  else if (count === 4) els.videoGrid.classList.add('count-4');
+  else els.videoGrid.classList.add('count-many');
+}
+
+function createOrGetVideoTile(participant, isLocal = false) {
+  let tile = document.getElementById(`tile-${participant.id}`);
+  if (tile) return tile;
+
+  tile = document.createElement('div');
+  tile.id = `tile-${participant.id}`;
+  tile.className = `video-tile ${isLocal ? 'local' : ''}`;
+
+  tile.innerHTML = `
+    <video autoplay playsinline ${isLocal ? 'muted' : ''}></video>
+    <div class="tile-fallback ${participant.camOn ? 'hidden' : ''}">
+      <div class="avatar-circle lg">${escapeHtml(getInitial(participant.name))}</div>
+      <span>${escapeHtml(participant.name)}</span>
+    </div>
+    <div class="tile-hand-badge ${participant.handRaised ? '' : 'hidden'}">✋ হাত তুলেছেন</div>
+    <div class="tile-name-bar">
+      <div class="tile-name-pill">
+        <span class="tile-name-text">${escapeHtml(participant.name)}${isLocal ? ' (আপনি)' : ''}</span>
+        ${participant.isHost ? '<span class="host-tag">HOST</span>' : ''}
+      </div>
+      <div class="tile-status-icons">
+        <span class="status-chip mic-chip ${participant.micOn ? '' : 'muted'}">${participant.micOn ? '🎤' : '🔇'}</span>
+      </div>
+    </div>
+  `;
+
+  if (isLocal) {
+    els.videoGrid.prepend(tile);
+  } else {
+    els.videoGrid.appendChild(tile);
+  }
+  updateGridLayoutClass();
+  return tile;
+}
+
+function updateTileState(participant) {
+  const tile = document.getElementById(`tile-${participant.id}`);
+  if (!tile) return;
+
+  const fallback = tile.querySelector('.tile-fallback');
+  const handBadge = tile.querySelector('.tile-hand-badge');
+  const micChip = tile.querySelector('.mic-chip');
+  const namePill = tile.querySelector('.tile-name-pill');
+
+  if (fallback) fallback.classList.toggle('hidden', participant.camOn || participant.isSharingScreen);
+  if (handBadge) handBadge.classList.toggle('hidden', !participant.handRaised);
+  if (micChip) {
+    micChip.classList.toggle('muted', !participant.micOn);
+    micChip.textContent = participant.micOn ? '🎤' : '🔇';
+  }
+  if (namePill) {
+    const isLocal = participant.id === socket.id;
+    namePill.innerHTML = `
+      <span class="tile-name-text">${escapeHtml(participant.name)}${isLocal ? ' (আপনি)' : ''}</span>
+      ${participant.isHost ? '<span class="host-tag">HOST</span>' : ''}
+    `;
+  }
+}
+
+function updateLocalTileState() {
+  const self = state.participants.get(socket.id);
+  if (!self) return;
+  self.micOn = state.micOn;
+  self.camOn = state.camOn;
+  self.handRaised = state.handRaised;
+  self.isSharingScreen = state.isSharingScreen;
+  updateTileState(self);
+}
+
+function removeVideoTile(socketId) {
+  const tile = document.getElementById(`tile-${socketId}`);
+  if (tile) tile.remove();
+  updateGridLayoutClass();
+}
+
+// ========== WEBRTC PEER CONNECTIONS ==========
+async function createPeerConnection(remoteId, isInitiator) {
+  if (state.peers.has(remoteId)) {
+    return state.peers.get(remoteId);
+  }
+
+  const pc = new RTCPeerConnection(ICE_CONFIG);
+  state.peers.set(remoteId, pc);
+
+  // Add local tracks (or active screen share track)
+  if (state.localStream) {
+    state.localStream.getTracks().forEach((track) => {
+      pc.addTrack(track, state.localStream);
+    });
+  }
+
+  if (state.screenStream) {
+    const screenTrack = state.screenStream.getVideoTracks()[0];
+    const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+    if (sender && screenTrack) {
+      sender.replaceTrack(screenTrack).catch(() => {});
+    }
+  }
+
+  pc.onicecandidate = (e) => {
+    if (e.candidate) {
+      socket.emit('webrtc-ice-candidate', { to: remoteId, candidate: e.candidate });
+    }
+  };
+
+  pc.ontrack = (e) => {
+    const remoteParticipant = state.participants.get(remoteId);
+    if (!remoteParticipant) return;
+    const tile = createOrGetVideoTile(remoteParticipant, false);
+    const video = tile.querySelector('video');
+    if (video && video.srcObject !== e.streams[0]) {
+      video.srcObject = e.streams[0];
+    }
+  };
+
+  if (isInitiator) {
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit('webrtc-offer', { to: remoteId, offer });
+    } catch (err) {
+      console.warn('Offer error:', err);
+    }
+  }
+
+  return pc;
+}
+
+// ========== SCREEN SHARING ==========
+async function toggleScreenShare() {
+  if (state.isSharingScreen) {
+    stopScreenShare();
+    return;
+  }
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    showToast('এই ডিভাইস বা ব্রাউজারে স্ক্রিন শেয়ারিং সাপোর্ট করে না।');
+    return;
+  }
+
+  try {
+    const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    state.screenStream = screenStream;
+    state.isSharingScreen = true;
+
+    const screenTrack = screenStream.getVideoTracks()[0];
+    screenTrack.onended = () => stopScreenShare();
+
+    // Replace outgoing video track for all peers
+    state.peers.forEach((pc) => {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (sender) sender.replaceTrack(screenTrack).catch(() => {});
+    });
+
+    // Show screen locally
+    const localTile = document.getElementById(`tile-${socket.id}`);
+    if (localTile) {
+      const video = localTile.querySelector('video');
+      video.srcObject = screenStream;
+      video.classList.add('screen-video');
+    }
+
+    els.shareBtn.classList.add('active-accent');
+    els.shareBtn.querySelector('.ctrl-label').textContent = 'স্টপ শেয়ার';
+    updateLocalTileState();
+    socket.emit('toggle-state', { isSharingScreen: true });
+    showToast('স্ক্রিন শেয়ারিং চালু হয়েছে।');
+  } catch {
+    showToast('স্ক্রিন শেয়ার বাতিল করা হয়েছে।');
+  }
+}
+
+function stopScreenShare() {
+  if (state.screenStream) {
+    state.screenStream.getTracks().forEach((t) => t.stop());
+    state.screenStream = null;
+  }
+  state.isSharingScreen = false;
+
+  const camTrack = state.localStream ? state.localStream.getVideoTracks()[0] : null;
+  if (camTrack) {
+    state.peers.forEach((pc) => {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (sender) sender.replaceTrack(camTrack).catch(() => {});
+    });
+  }
+
+  const localTile = document.getElementById(`tile-${socket.id}`);
+  if (localTile) {
+    const video = localTile.querySelector('video');
+    video.srcObject = state.localStream || null;
+    video.classList.remove('screen-video');
+  }
+
+  els.shareBtn.classList.remove('active-accent');
+  els.shareBtn.querySelector('.ctrl-label').textContent = 'শেয়ার';
+  updateLocalTileState();
+  if (state.roomId) socket.emit('toggle-state', { isSharingScreen: false });
+}
+
+// ========== MEETING RECORDING ==========
+async function toggleRecording() {
+  if (state.isRecording) {
+    stopRecording();
+    return;
+  }
+
+  try {
+    const stream = navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia
+      ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
+      : state.localStream;
+
+    if (!stream) {
+      showToast('রেকর্ড করার মতো কোনো মিডিয়া স্ট্রিম পাওয়া যায়নি।');
+      return;
+    }
+
+    state.recordedChunks = [];
+    const recorder = new MediaRecorder(stream, { mimeType: 'video/webm' });
+    state.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) state.recordedChunks.push(e.data);
+    };
+
+    recorder.onstop = () => {
+      const blob = new Blob(state.recordedChunks, { type: 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `WALMEET-${state.roomId}-${Date.now()}.webm`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('রেকর্ডিং ফাইল ডাউনলোড হয়েছে!');
+    };
+
+    recorder.start();
+    state.isRecording = true;
+    els.recordBtn.classList.add('recording');
+    els.recordingBadge.classList.remove('hidden');
+    showToast('মিটিং রেকর্ডিং শুরু হয়েছে...');
+  } catch {
+    showToast('রেকর্ডিং শুরু করা যায়নি।');
+  }
+}
+
+function stopRecording() {
+  if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
+    state.mediaRecorder.stop();
+  }
+  state.isRecording = false;
+  els.recordBtn.classList.remove('recording');
+  els.recordingBadge.classList.add('hidden');
+}
+
+// ========== RENDERING PANELS ==========
+function renderAttendance() {
+  const list = state.attendance || [];
+  const total = list.length;
+  const present = list.filter((r) => r.status === 'Present').length;
+  const left = list.filter((r) => r.status === 'Left').length;
+
+  els.statTotal.textContent = total;
+  els.statPresent.textContent = present;
+  els.statLeft.textContent = left;
+  els.attendanceCountTop.textContent = total;
+
+  // List view
+  els.attendanceListContainer.innerHTML = list.length === 0
+    ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;">এখনো কোনো উপস্থিতির তথ্য নেই।</p>'
+    : list.map((rec, idx) => `
+      <div class="att-row">
+        <img
+          class="att-thumb"
+          src="${rec.snapshot || ''}"
+          alt="${escapeHtml(rec.name)}"
+          data-idx="${idx}"
+          title="বড় করে দেখতে ক্লিক করুন"
+        />
+        <div class="att-info">
+          <div class="att-name">${idx + 1}. ${escapeHtml(rec.name)} ${rec.role === 'Host' ? '<span class="host-tag">HOST</span>' : ''}</div>
+          <div class="att-meta">
+            জয়েন: ${formatTime(rec.joinTime)}<br/>
+            ${rec.leaveTime ? `লিভ: ${formatTime(rec.leaveTime)} • ` : ''}সময়কাল: ${escapeHtml(rec.durationFormatted || '0s')}
+          </div>
+        </div>
+        <span class="att-status ${rec.status === 'Present' ? 'present' : 'left'}">
+          ${rec.status === 'Present' ? 'উপস্থিত' : 'লিভ'}
+        </span>
+      </div>
+    `).join('');
+
+  // Gallery view
+  els.snapshotGalleryContainer.innerHTML = list.length === 0
+    ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;grid-column:1/-1;">কোনো স্ন্যাপশট নেই।</p>'
+    : list.map((rec, idx) => `
+      <div class="gallery-card" data-idx="${idx}">
+        <img src="${rec.snapshot || ''}" alt="${escapeHtml(rec.name)}" />
+        <div class="gallery-cap">
+          <strong>${escapeHtml(rec.name)}</strong>
+          <span>${formatTime(rec.joinTime)}</span>
+        </div>
+      </div>
+    `).join('');
+
+  // Click handlers to open lightbox
+  els.attendanceListContainer.querySelectorAll('.att-thumb').forEach((img) => {
+    img.addEventListener('click', () => openSnapshotModal(list[Number(img.dataset.idx)]));
+  });
+  els.snapshotGalleryContainer.querySelectorAll('.gallery-card').forEach((card) => {
+    card.addEventListener('click', () => openSnapshotModal(list[Number(card.dataset.idx)]));
+  });
+}
+
+function openSnapshotModal(rec) {
+  if (!rec || !rec.snapshot) return;
+  els.modalSnapshotImg.src = rec.snapshot;
+  els.modalSnapshotName.textContent = rec.name;
+  els.modalSnapshotTime.textContent = `জয়েন: ${formatDateTime(rec.joinTime)} • স্ট্যাটাস: ${rec.status}`;
+  els.downloadSnapshotLink.href = rec.snapshot;
+  els.downloadSnapshotLink.download = `snapshot-${rec.name.replace(/\s+/g, '_')}.jpg`;
+  els.snapshotModal.classList.remove('hidden');
+}
+
+function renderParticipants() {
+  const arr = Array.from(state.participants.values());
+  els.participantsCountTab.textContent = arr.length;
+  els.participantsCountBar.textContent = arr.length;
+
+  els.hostControlsBar.classList.toggle('hidden', !state.isHost);
+  els.toggleLockBtn.textContent = state.locked ? '🔓 আনলক করুন' : '🔒 মিটিং লক';
+  els.lockBadge.classList.toggle('hidden', !state.locked);
+
+  els.participantsListContainer.innerHTML = arr.map((p) => `
+    <div class="p-row">
+      <div class="avatar-circle">${escapeHtml(getInitial(p.name))}</div>
+      <div class="p-info">
+        <div class="p-name">${escapeHtml(p.name)}${p.id === socket.id ? ' (আপনি)' : ''}</div>
+        <div class="p-role">${p.isHost ? 'Host' : 'Participant'} ${p.handRaised ? '• ✋ হাত তুলেছেন' : ''}</div>
+      </div>
+      <div class="p-actions">
+        <span>${p.micOn ? '🎤' : '🔇'}</span>
+        <span>${p.camOn ? '📹' : '🚫'}</span>
+        ${state.isHost && p.id !== socket.id ? `<button class="kick-btn" data-id="${p.id}">রিমুভ</button>` : ''}
+      </div>
+    </div>
+  `).join('');
+
+  els.participantsListContainer.querySelectorAll('.kick-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      socket.emit('host-remove-user', { targetId: btn.dataset.id });
+    });
+  });
+}
+
+function appendChatMessage(msg) {
+  const isSelf = msg.senderId === socket.id;
+  const div = document.createElement('div');
+  div.className = `chat-bubble ${isSelf ? 'self' : ''}`;
+  div.innerHTML = `
+    <div class="chat-head">
+      <strong>${escapeHtml(msg.senderName)}${msg.isHost ? ' (Host)' : ''}</strong>
+      <span>${formatTime(msg.timestamp)}</span>
+    </div>
+    <div class="chat-text">${escapeHtml(msg.text)}</div>
+  `;
+  els.chatMessages.appendChild(div);
+  els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
+
+  if (state.activeTab !== 'chat' || els.sidePanel.classList.contains('hidden')) {
+    state.unreadChat++;
+    els.chatUnreadBadge.textContent = state.unreadChat;
+    els.chatUnreadBadge.classList.remove('hidden');
+  }
+}
+
+function showFloatingReaction(name, emoji) {
+  const el = document.createElement('div');
+  el.className = 'floating-reaction';
+  el.style.left = `${15 + Math.random() * 70}%`;
+  el.innerHTML = `${escapeHtml(emoji)}<span>${escapeHtml(name)}</span>`;
+  els.reactionOverlay.appendChild(el);
+  setTimeout(() => el.remove(), 3100);
+}
+
+// ========== PRINTABLE / PDF ATTENDANCE REPORT ==========
+function printAttendanceReport() {
+  const list = state.attendance || [];
+  const win = window.open('', '_blank');
+  if (!win) {
+    showToast('পপ-আপ ব্লকড! ব্রাউজারে পপ-আপ অনুমতি দিন।');
+    return;
+  }
+
+  const rowsHtml = list.map((rec, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td>${rec.snapshot ? `<img src="${rec.snapshot}" style="width:90px;height:68px;object-fit:cover;border-radius:6px;" />` : 'N/A'}</td>
+      <td><strong>${escapeHtml(rec.name)}</strong><br/><small>${escapeHtml(rec.role)}</small></td>
+      <td>${escapeHtml(rec.status)}</td>
+      <td>${formatDateTime(rec.joinTime)}</td>
+      <td>${rec.leaveTime ? formatDateTime(rec.leaveTime) : 'In Meeting'}</td>
+      <td>${escapeHtml(rec.durationFormatted || '0s')}</td>
+    </tr>
+  `).join('');
+
+  win.document.write(`
+    <!DOCTYPE html>
+    <html lang="bn">
+    <head>
+      <meta charset="UTF-8" />
+      <title>Attendance Sheet - ${escapeHtml(state.roomId)}</title>
+      <style>
+        body { font-family: 'Noto Sans Bengali', Arial, sans-serif; padding: 24px; color: #111; }
+        h1 { margin: 0 0 4px; font-size: 22px; }
+        .meta { color: #555; margin-bottom: 18px; font-size: 13px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { border: 1px solid #cbd5e1; padding: 8px; text-align: left; vertical-align: middle; }
+        th { background: #f1f5f9; }
+        @media print { button { display: none; } }
+      </style>
+    </head>
+    <body>
+      <h1>WALMEET Attendance Sheet</h1>
+      <div class="meta">
+        Meeting ID: <strong>${escapeHtml(state.roomId)}</strong> |
+        Generated: ${new Date().toLocaleString('en-GB', { hour12: true })} |
+        Total Records: <strong>${list.length}</strong>
+      </div>
+      <button onclick="window.print()" style="margin-bottom:14px;padding:8px 16px;background:#2563eb;color:#fff;border:none;border-radius:6px;cursor:pointer;">Print / Save PDF</button>
+      <table>
+        <thead>
+          <tr>
+            <th>SL</th>
+            <th>Snapshot</th>
+            <th>Name & Role</th>
+            <th>Status</th>
+            <th>Join Time</th>
+            <th>Leave Time</th>
+            <th>Duration</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    </body>
+    </html>
+  `);
+  win.document.close();
+}
+
+function switchTab(tabName) {
+  state.activeTab = tabName;
+  els.sidePanel.classList.remove('hidden');
+
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll('.tab-content').forEach((content) => {
+    content.classList.toggle('active', content.id === `tab-${tabName}`);
+  });
+
+  if (tabName === 'chat') {
+    state.unreadChat = 0;
+    els.chatUnreadBadge.classList.add('hidden');
+  }
+}
+
+// ========== SOCKET.IO EVENTS ==========
+socket.on('join-error', ({ message }) => {
+  showLobbyError(message);
+});
+
+socket.on('room-joined', ({ roomId, self, locked, participants, chat, attendance }) => {
+  state.roomId = roomId;
+  state.isHost = self.isHost;
+  state.locked = locked;
+  state.participants.clear();
+  state.participants.set(self.id, self);
+  participants.forEach((p) => state.participants.set(p.id, p));
+
+  state.attendance = attendance || [];
+  state.chat = chat || [];
+
+  els.lobbyView.classList.add('hidden');
+  els.meetingView.classList.remove('hidden');
+  els.activeRoomIdDisplay.textContent = roomId;
+
+  // Create local tile
+  const localTile = createOrGetVideoTile(self, true);
+  const localVideo = localTile.querySelector('video');
+  if (localVideo && state.localStream) {
+    localVideo.srcObject = state.localStream;
+  }
+
+  // Create tiles & initiate WebRTC to existing participants
+  participants.forEach((p) => {
+    createOrGetVideoTile(p, false);
+    createPeerConnection(p.id, true);
+  });
+
+  // Render chat history
+  els.chatMessages.innerHTML = '';
+  state.chat.forEach(appendChatMessage);
+
+  renderAttendance();
+  renderParticipants();
+  startMeetingTimer();
+
+  showToast(`মিটিং ${roomId}-এ জয়েন করেছেন! অটো স্ন্যাপশট ও উপস্থিতি সেভ হয়েছে।`);
+});
+
+socket.on('user-joined', ({ participant, attendance }) => {
+  state.participants.set(participant.id, participant);
+  state.attendance = attendance || state.attendance;
+  createOrGetVideoTile(participant, false);
+  renderParticipants();
+  renderAttendance();
+  showToast(`${participant.name} মিটিংয়ে জয়েন করেছেন (স্ন্যাপশট সংরক্ষিত)।`);
+});
+
+socket.on('attendance-updated', ({ attendance }) => {
+  state.attendance = attendance || [];
+  renderAttendance();
+});
+
+socket.on('participant-updated', ({ participant }) => {
+  state.participants.set(participant.id, participant);
+  updateTileState(participant);
+  renderParticipants();
+});
+
+socket.on('participants-sync', ({ participants }) => {
+  participants.forEach((p) => {
+    state.participants.set(p.id, p);
+    updateTileState(p);
+  });
+  renderParticipants();
+});
+
+socket.on('user-left', ({ socketId, name }) => {
+  const pc = state.peers.get(socketId);
+  if (pc) {
+    pc.close();
+    state.peers.delete(socketId);
+  }
+  state.participants.delete(socketId);
+  removeVideoTile(socketId);
+  renderParticipants();
+  showToast(`${name || 'একজন সদস্য'} মিটিং ছেড়ে গেছেন।`);
+});
+
+socket.on('webrtc-offer', async ({ from, offer }) => {
+  const pc = await createPeerConnection(from, false);
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    socket.emit('webrtc-answer', { to: from, answer });
+  } catch (err) {
+    console.warn('Handle offer error:', err);
+  }
+});
+
+socket.on('webrtc-answer', async ({ from, answer }) => {
+  const pc = state.peers.get(from);
+  if (!pc) return;
+  try {
+    await pc.setRemoteDescription(new RTCSessionDescription(answer));
+  } catch (err) {
+    console.warn('Handle answer error:', err);
+  }
+});
+
+socket.on('webrtc-ice-candidate', async ({ from, candidate }) => {
+  const pc = state.peers.get(from);
+  if (!pc || !candidate) return;
+  try {
+    await pc.addIceCandidate(new RTCIceCandidate(candidate));
+  } catch (err) {
+    console.warn('ICE error:', err);
+  }
+});
+
+socket.on('chat-message', (msg) => {
+  state.chat.push(msg);
+  appendChatMessage(msg);
+});
+
+socket.on('reaction', ({ name, emoji }) => {
+  showFloatingReaction(name, emoji);
+});
+
+socket.on('muted-by-host', ({ exceptId }) => {
+  if (socket.id !== exceptId && state.micOn) {
+    state.micOn = false;
+    if (state.localStream) {
+      state.localStream.getAudioTracks().forEach((t) => { t.enabled = false; });
+    }
+    syncMediaButtons();
+    updateLocalTileState();
+    showToast('হোস্ট সবাইকে মিউট করেছেন।');
+  }
+});
+
+socket.on('room-lock-updated', ({ locked }) => {
+  state.locked = locked;
+  renderParticipants();
+  showToast(locked ? 'হোস্ট মিটিংটি লক করেছেন।' : 'মিটিংটি আনলক করা হয়েছে।');
+});
+
+socket.on('promoted-to-host', () => {
+  state.isHost = true;
+  renderParticipants();
+  showToast('আপনাকে এখন মিটিংয়ের হোস্ট করা হয়েছে।');
+});
+
+socket.on('removed-by-host', ({ message }) => {
+  alert(message || 'হোস্ট আপনাকে মিটিং থেকে রিমুভ করেছেন।');
+  leaveMeeting();
+});
+
+// ========== UI EVENT LISTENERS ==========
+els.userNameInput.addEventListener('input', () => {
+  els.previewAvatarLetter.textContent = getInitial(els.userNameInput.value);
+});
+
+els.generateRoomBtn.addEventListener('click', () => {
+  els.roomIdInput.value = generateRoomId();
+});
+
+els.previewMicBtn.addEventListener('click', toggleMic);
+els.previewCamBtn.addEventListener('click', toggleCam);
+els.joinBtn.addEventListener('click', joinMeeting);
+els.userNameInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') joinMeeting();
+});
+
+els.micBtn.addEventListener('click', toggleMic);
+els.camBtn.addEventListener('click', toggleCam);
+els.shareBtn.addEventListener('click', toggleScreenShare);
+els.recordBtn.addEventListener('click', toggleRecording);
+
+els.handBtn.addEventListener('click', () => {
+  state.handRaised = !state.handRaised;
+  els.handBtn.classList.toggle('active-accent', state.handRaised);
+  updateLocalTileState();
+  socket.emit('toggle-state', { handRaised: state.handRaised });
+});
+
+els.reactionBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  els.reactionMenu.classList.toggle('hidden');
+});
+
+document.addEventListener('click', () => {
+  els.reactionMenu.classList.add('hidden');
+});
+
+els.reactionMenu.querySelectorAll('button').forEach((btn) => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    socket.emit('send-reaction', { emoji: btn.dataset.emoji });
+    els.reactionMenu.classList.add('hidden');
+  });
+});
+
+els.copyInviteBtn.addEventListener('click', async () => {
+  const link = `${window.location.origin}/meeting/${state.roomId}`;
+  try {
+    await navigator.clipboard.writeText(link);
+    showToast('মিটিং লিংক কপি হয়েছে!');
+  } catch {
+    prompt('মিটিং লিংক কপি করুন:', link);
+  }
+});
+
+els.toggleViewBtn.addEventListener('click', () => {
+  state.viewMode = state.viewMode === 'grid' ? 'speaker' : 'grid';
+  els.videoStage.classList.toggle('speaker-mode', state.viewMode === 'speaker');
+  els.viewModeLabel.textContent = state.viewMode === 'grid' ? 'গ্রিড ভিউ' : 'স্পিকার ভিউ';
+});
+
+els.topAttendanceBtn.addEventListener('click', () => switchTab('attendance'));
+els.attendanceBtn.addEventListener('click', () => switchTab('attendance'));
+els.participantsBtn.addEventListener('click', () => switchTab('participants'));
+els.chatBtn.addEventListener('click', () => switchTab('chat'));
+els.closeSidePanelBtn.addEventListener('click', () => els.sidePanel.classList.add('hidden'));
+
+document.querySelectorAll('.tab-btn').forEach((btn) => {
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+});
+
+els.attListViewBtn.addEventListener('click', () => {
+  state.attSubView = 'list';
+  els.attListViewBtn.classList.add('active');
+  els.attGalleryViewBtn.classList.remove('active');
+  els.attendanceListContainer.classList.remove('hidden');
+  els.snapshotGalleryContainer.classList.add('hidden');
+});
+
+els.attGalleryViewBtn.addEventListener('click', () => {
+  state.attSubView = 'gallery';
+  els.attGalleryViewBtn.classList.add('active');
+  els.attListViewBtn.classList.remove('active');
+  els.snapshotGalleryContainer.classList.remove('hidden');
+  els.attendanceListContainer.classList.add('hidden');
+});
+
+els.downloadCsvBtn.addEventListener('click', () => {
+  if (!state.roomId) return;
+  window.location.href = `/api/room/${encodeURIComponent(state.roomId)}/attendance.csv`;
+  showToast('অ্যাটেনডেন্স CSV শীট ডাউনলোড হচ্ছে...');
+});
+
+els.printReportBtn.addEventListener('click', printAttendanceReport);
+
+els.retakeSnapshotBtn.addEventListener('click', () => {
+  const localTile = document.getElementById(`tile-${socket.id}`);
+  const videoEl = localTile ? localTile.querySelector('video') : null;
+  const newSnap = captureSnapshot(videoEl, state.userName, state.roomId);
+  socket.emit('update-snapshot', { snapshot: newSnap });
+  showToast('আপনার নতুন স্ন্যাপশট আপডেট হয়েছে!');
+});
+
+els.muteAllBtn.addEventListener('click', () => socket.emit('host-mute-all'));
+els.toggleLockBtn.addEventListener('click', () => socket.emit('host-toggle-lock'));
+
+els.chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = els.chatInput.value.trim();
+  if (!text) return;
+  socket.emit('chat-message', { text });
+  els.chatInput.value = '';
+});
+
+els.leaveBtn.addEventListener('click', () => {
+  if (confirm('আপনি কি নিশ্চিত মিটিং ছাড়তে চান?')) {
+    leaveMeeting();
+  }
+});
+
+els.closeSnapshotModal.addEventListener('click', () => els.snapshotModal.classList.add('hidden'));
+els.snapshotModal.querySelector('.modal-backdrop').addEventListener('click', () => els.snapshotModal.classList.add('hidden'));
+
+// Start app
+initLobby();
