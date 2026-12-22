@@ -3,6 +3,7 @@ const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
 const path = require('path');
+const fs = require('fs');
 
 const app = express();
 const server = http.createServer(app);
@@ -13,11 +14,72 @@ const io = new Server(server, {
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
-app.use(express.static(__dirname));
+const staticDir = fs.existsSync(path.join(__dirname, 'public', 'index.html'))
+  ? path.join(__dirname, 'public')
+  : __dirname;
+app.use(express.static(staticDir));
 
 // In-memory store for meetings (persists while server runs)
 // Structure: roomId -> { hostId, locked, createdAt, participants: Map, attendance: [], chat: [] }
 const rooms = new Map();
+
+// Persistent store for scheduled meetings
+const schedulesFile = path.join(__dirname, 'schedules.json');
+let scheduledMeetings = [];
+try {
+  if (fs.existsSync(schedulesFile)) {
+    scheduledMeetings = JSON.parse(fs.readFileSync(schedulesFile, 'utf8')) || [];
+  }
+} catch {
+  scheduledMeetings = [];
+}
+
+function saveSchedules() {
+  try {
+    fs.writeFileSync(schedulesFile, JSON.stringify(scheduledMeetings, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('Could not save schedules:', err.message);
+  }
+}
+
+// REST API: Scheduled Meetings
+app.get('/api/schedules', (req, res) => {
+  const sorted = [...scheduledMeetings].sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime));
+  res.json({ schedules: sorted });
+});
+
+app.post('/api/schedules', (req, res) => {
+  const { title, dateTime, durationMinutes, roomId, hostName, agenda } = req.body || {};
+  const cleanTitle = String(title || '').trim().slice(0, 120);
+  const cleanRoomId = String(roomId || '').trim().toUpperCase().slice(0, 20);
+  if (!cleanTitle || !dateTime || !cleanRoomId) {
+    return res.status(400).json({ error: 'মিটিংয়ের বিষয়, তারিখ/সময় এবং মিটিং আইডি দিতে হবে।' });
+  }
+  const entry = {
+    id: `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title: cleanTitle,
+    dateTime: String(dateTime),
+    durationMinutes: Number(durationMinutes) || 60,
+    roomId: cleanRoomId,
+    hostName: String(hostName || 'Host').trim().slice(0, 60),
+    agenda: String(agenda || '').trim().slice(0, 500),
+    createdAt: new Date().toISOString()
+  };
+  scheduledMeetings.push(entry);
+  saveSchedules();
+  io.emit('schedules-updated', { schedules: [...scheduledMeetings].sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime)) });
+  res.status(201).json({ schedule: entry });
+});
+
+app.delete('/api/schedules/:id', (req, res) => {
+  const before = scheduledMeetings.length;
+  scheduledMeetings = scheduledMeetings.filter((s) => s.id !== req.params.id);
+  if (scheduledMeetings.length !== before) {
+    saveSchedules();
+    io.emit('schedules-updated', { schedules: [...scheduledMeetings].sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime)) });
+  }
+  res.json({ ok: true });
+});
 
 function getOrCreateRoom(roomId) {
   if (!rooms.has(roomId)) {
@@ -395,7 +457,7 @@ io.on('connection', (socket) => {
 
 // Fallback route to index.html for shareable meeting links
 app.get('/meeting/:roomId', (req, res) => {
-  res.sendFile(path.join(__dirname, 'index.html'));
+  res.sendFile(path.join(staticDir, 'index.html'));
 });
 
 const PORT = process.env.PORT || 3000;

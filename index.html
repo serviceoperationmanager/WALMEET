@@ -98,6 +98,9 @@
               <polyline points="12 5 19 12 12 19"></polyline>
             </svg>
           </button>
+          <button id="openScheduleModalBtn" type="button" class="btn-schedule btn-lg">
+            📅 মিটিং সিডিউল তৈরি করুন
+          </button>
         </div>
 
         <div class="feature-mini-grid">
@@ -110,6 +113,18 @@
         </div>
 
         <div id="lobbyError" class="error-banner hidden"></div>
+      </section>
+
+      <!-- Scheduled Meetings Section -->
+      <section class="schedules-section">
+        <div class="schedules-header">
+          <div>
+            <h2>📅 আসন্ন সিডিউলড মিটিংসমূহ</h2>
+            <p class="subtitle-sm">যেকোনো সিডিউল থেকে এক ক্লিকে মিটিং শুরু করুন বা ইনভাইটেশন লিংক শেয়ার করুন।</p>
+          </div>
+          <button id="openScheduleModalBtn2" type="button" class="btn-primary sm">+ নতুন সিডিউল</button>
+        </div>
+        <div id="schedulesList" class="schedules-grid"></div>
       </section>
     </main>
   </div>
@@ -272,6 +287,67 @@
         </button>
       </div>
     </footer>
+  </div>
+
+  <!-- ========== SCHEDULE MEETING MODAL ========== -->
+  <div id="scheduleModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content schedule-modal-box">
+      <button id="closeScheduleModal" class="modal-close">✕</button>
+      <h2 class="modal-title">📅 নতুন মিটিং সিডিউল করুন</h2>
+      <p class="modal-subtitle">তারিখ ও সময় ঠিক করে সেভ করুন এবং সবার সাথে লিংক শেয়ার করুন।</p>
+
+      <form id="scheduleForm" class="schedule-form">
+        <div class="form-group">
+          <label for="schTitle">মিটিংয়ের বিষয় <span class="req">*</span></label>
+          <input id="schTitle" type="text" placeholder="যেমন: মাসিক টিম মিটিং" maxlength="120" required />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="schDateTime">তারিখ ও সময় <span class="req">*</span></label>
+            <input id="schDateTime" type="datetime-local" required />
+          </div>
+          <div class="form-group">
+            <label for="schDuration">সময়কাল</label>
+            <select id="schDuration">
+              <option value="30">৩০ মিনিট</option>
+              <option value="45">৪৫ মিনিট</option>
+              <option value="60" selected>১ ঘণ্টা</option>
+              <option value="90">১ ঘণ্টা ৩০ মিনিট</option>
+              <option value="120">২ ঘণ্টা</option>
+              <option value="180">৩ ঘণ্টা</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="schRoomId">মিটিং আইডি</label>
+            <div class="input-with-btn">
+              <input id="schRoomId" type="text" maxlength="20" required />
+              <button id="schGenIdBtn" type="button" class="btn-secondary sm">নতুন</button>
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="schHostName">হোস্টের নাম</label>
+            <input id="schHostName" type="text" placeholder="আপনার নাম" maxlength="60" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="schAgenda">আলোচ্য বিষয় / নোট (ঐচ্ছিক)</label>
+          <textarea id="schAgenda" rows="2" placeholder="মিটিংয়ের সংক্ষিপ্ত বিবরণ..." maxlength="500"></textarea>
+        </div>
+
+        <div id="schError" class="error-banner hidden"></div>
+
+        <div class="modal-actions">
+          <button id="cancelScheduleBtn" type="button" class="btn-secondary">বাতিল</button>
+          <button type="submit" class="btn-primary">💾 সিডিউল সেভ করুন</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- ========== SNAPSHOT LIGHTBOX MODAL ========== -->
