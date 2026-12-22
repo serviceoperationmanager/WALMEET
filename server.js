@@ -13,7 +13,7 @@ const io = new Server(server, {
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(__dirname));
 
 // In-memory store for meetings (persists while server runs)
 // Structure: roomId -> { hostId, locked, createdAt, participants: Map, attendance: [], chat: [] }
@@ -395,7 +395,7 @@ io.on('connection', (socket) => {
 
 // Fallback route to index.html for shareable meeting links
 app.get('/meeting/:roomId', (req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+  res.sendFile(path.join(__dirname, 'index.html'));
 });
 
 const PORT = process.env.PORT || 3000;
