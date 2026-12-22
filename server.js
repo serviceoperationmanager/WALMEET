@@ -167,6 +167,7 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
   const headers = [
     'SL',
     'Name',
+    'Mobile Number',
     'Role',
     'Status',
     'Join Time',
@@ -178,6 +179,7 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
   const rows = records.map((rec, idx) => [
     idx + 1,
     rec.name,
+    rec.phone || '',
     rec.role,
     rec.status,
     new Date(rec.joinTime).toLocaleString('en-GB', { hour12: true }),
@@ -200,11 +202,17 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
 io.on('connection', (socket) => {
   let currentRoomId = null;
 
-  socket.on('join-room', ({ roomId, userName, isHost, micOn, camOn, snapshot }) => {
+  socket.on('join-room', ({ roomId, userName, phone, isHost, micOn, camOn, snapshot }) => {
     const cleanRoomId = String(roomId || '').trim().toUpperCase();
     const cleanName = String(userName || 'Guest').trim().slice(0, 60);
+    const cleanPhone = String(phone || '').trim().replace(/[^\d+\-\s]/g, '').slice(0, 20);
+    const digitCount = cleanPhone.replace(/\D/g, '').length;
     if (!cleanRoomId) {
       socket.emit('join-error', { message: 'সঠিক মিটিং আইডি দিন।' });
+      return;
+    }
+    if (digitCount < 10) {
+      socket.emit('join-error', { message: 'জয়েন করতে অবশ্যই সঠিক মোবাইল নাম্বার দিন (কমপক্ষে ১০-১১ ডিজিট)।' });
       return;
     }
 
@@ -226,6 +234,7 @@ io.on('connection', (socket) => {
       const pendingUser = {
         id: socket.id,
         name: cleanName,
+        phone: cleanPhone,
         micOn: micOn !== false,
         camOn: camOn !== false,
         snapshot: snapshot || null,
@@ -242,10 +251,10 @@ io.on('connection', (socket) => {
       return;
     }
 
-    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, assignedHost, micOn, camOn, snapshot);
+    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, cleanPhone, assignedHost, micOn, camOn, snapshot);
   });
 
-  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, assignedHost, micOn, camOn, snapshot) {
+  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, cleanPhone, assignedHost, micOn, camOn, snapshot) {
     targetSocket.join(cleanRoomId);
     if (assignedHost) {
       room.hostId = targetSocket.id;
@@ -258,6 +267,7 @@ io.on('connection', (socket) => {
       id: targetSocket.id,
       recordId,
       name: cleanName,
+      phone: cleanPhone,
       isHost: assignedHost,
       micOn: micOn !== false,
       camOn: camOn !== false,
@@ -274,6 +284,7 @@ io.on('connection', (socket) => {
       recordId,
       socketId: targetSocket.id,
       name: cleanName,
+      phone: cleanPhone,
       role: assignedHost ? 'Host' : 'Participant',
       status: 'Present',
       joinTime,
@@ -443,6 +454,7 @@ io.on('connection', (socket) => {
         room,
         currentRoomId,
         pending.name,
+        pending.phone || '',
         false,
         pending.micOn,
         pending.camOn,
@@ -471,6 +483,7 @@ io.on('connection', (socket) => {
           room,
           currentRoomId,
           pending.name,
+          pending.phone || '',
           false,
           pending.micOn,
           pending.camOn,

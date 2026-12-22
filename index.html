@@ -76,9 +76,15 @@
         <h1>মিটিং শুরু করুন বা জয়েন করুন</h1>
         <p class="subtitle">ল্যাপটপ বা মোবাইল থেকে কোনো পেইড সাবস্ক্রিপশন ছাড়াই সরাসরি ব্রাউজারে ব্যবহার করুন।</p>
 
-        <div class="form-group">
-          <label for="userNameInput">আপনার নাম <span class="req">*</span></label>
-          <input id="userNameInput" type="text" placeholder="যেমন: রহিম আহমেদ" maxlength="60" autocomplete="name" />
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="userNameInput">আপনার নাম <span class="req">*</span></label>
+            <input id="userNameInput" type="text" placeholder="যেমন: রহিম আহমেদ" maxlength="60" autocomplete="name" required />
+          </div>
+          <div class="form-group">
+            <label for="userPhoneInput">মোবাইল নাম্বার <span class="req">*</span></label>
+            <input id="userPhoneInput" type="tel" placeholder="যেমন: 017XXXXXXXX" maxlength="20" autocomplete="tel" required />
+          </div>
         </div>
 
         <div class="form-group">

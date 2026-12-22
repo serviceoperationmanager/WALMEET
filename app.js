@@ -76,6 +76,7 @@ const els = {
   previewMicBtn: $('previewMicBtn'),
   previewCamBtn: $('previewCamBtn'),
   userNameInput: $('userNameInput'),
+  userPhoneInput: $('userPhoneInput'),
   roomIdInput: $('roomIdInput'),
   generateRoomBtn: $('generateRoomBtn'),
   hostCheckbox: $('hostCheckbox'),
@@ -212,6 +213,10 @@ function initLobby() {
   if (savedName) {
     els.userNameInput.value = savedName;
     els.previewAvatarLetter.textContent = getInitial(savedName);
+  }
+  const savedPhone = localStorage.getItem('walmeet_phone');
+  if (savedPhone && els.userPhoneInput) {
+    els.userPhoneInput.value = savedPhone;
   }
 
   startPreviewMedia();
@@ -373,6 +378,8 @@ function captureSnapshot(videoEl, userName, roomId) {
 // ========== JOIN / LEAVE MEETING ==========
 function joinMeeting() {
   const userName = els.userNameInput.value.trim();
+  const phone = els.userPhoneInput ? els.userPhoneInput.value.trim() : '';
+  const phoneDigits = phone.replace(/\D/g, '');
   const roomId = (els.roomIdInput.value.trim() || generateRoomId()).toUpperCase();
 
   if (!userName) {
@@ -381,8 +388,15 @@ function joinMeeting() {
     return;
   }
 
+  if (phoneDigits.length < 10) {
+    showLobbyError('মিটিংয়ে জয়েন করতে অবশ্যই সঠিক মোবাইল নাম্বার দিন (কমপক্ষে ১০–১১ ডিজিট)।');
+    if (els.userPhoneInput) els.userPhoneInput.focus();
+    return;
+  }
+
   hideLobbyError();
   localStorage.setItem('walmeet_name', userName);
+  localStorage.setItem('walmeet_phone', phone);
 
   state.userName = userName;
   state.roomId = roomId;
@@ -393,6 +407,7 @@ function joinMeeting() {
   socket.emit('join-room', {
     roomId,
     userName,
+    phone,
     isHost: els.hostCheckbox.checked,
     micOn: state.micOn,
     camOn: state.camOn,
@@ -818,6 +833,7 @@ function renderAttendance() {
         <div class="att-info">
           <div class="att-name">${idx + 1}. ${escapeHtml(rec.name)} ${rec.role === 'Host' ? '<span class="host-tag">HOST</span>' : ''}</div>
           <div class="att-meta">
+            ${rec.phone ? `📞 ${escapeHtml(rec.phone)}<br/>` : ''}
             জয়েন: ${formatTime(rec.joinTime)}<br/>
             ${rec.leaveTime ? `লিভ: ${formatTime(rec.leaveTime)} • ` : ''}সময়কাল: ${escapeHtml(rec.durationFormatted || '0s')}
           </div>
@@ -893,7 +909,7 @@ function renderParticipants() {
       <div class="avatar-circle">${escapeHtml(getInitial(p.name))}</div>
       <div class="p-info">
         <div class="p-name">${escapeHtml(p.name)}${p.id === socket.id ? ' (আপনি)' : ''}</div>
-        <div class="p-role">${p.isHost ? 'Host' : 'Participant'} ${p.handRaised ? '• ✋ হাত তুলেছেন' : ''}</div>
+        <div class="p-role">${p.phone ? `📞 ${escapeHtml(p.phone)} • ` : ''}${p.isHost ? 'Host' : 'Participant'} ${p.handRaised ? '• ✋ হাত তুলেছেন' : ''}</div>
       </div>
       <div class="p-actions">
         <span>${p.micOn ? '🎤' : '🔇'}</span>
@@ -944,7 +960,7 @@ function renderWaitingRoom() {
   panel.classList.remove('hidden');
   listEl.innerHTML = list.map((w) => `
     <div class="wait-row">
-      <div class="wait-name">👤 ${escapeHtml(w.name)}</div>
+      <div class="wait-name">👤 ${escapeHtml(w.name)}${w.phone ? `<br/><small style="color:#94a3b8;font-weight:400;">📞 ${escapeHtml(w.phone)}</small>` : ''}</div>
       <div class="wait-actions">
         <button type="button" class="admit-btn" data-id="${escapeHtml(w.id)}">✓ অ্যাডমিট</button>
         <button type="button" class="deny-btn" data-id="${escapeHtml(w.id)}">✕ বাতিল</button>
@@ -1007,7 +1023,7 @@ function printAttendanceReport() {
     <tr>
       <td>${i + 1}</td>
       <td>${rec.snapshot ? `<img src="${rec.snapshot}" style="width:90px;height:68px;object-fit:cover;border-radius:6px;" />` : 'N/A'}</td>
-      <td><strong>${escapeHtml(rec.name)}</strong><br/><small>${escapeHtml(rec.role)}</small></td>
+      <td><strong>${escapeHtml(rec.name)}</strong>${rec.phone ? `<br/><small>📞 ${escapeHtml(rec.phone)}</small>` : ''}<br/><small>${escapeHtml(rec.role)}</small></td>
       <td>${escapeHtml(rec.status)}</td>
       <td>${formatDateTime(rec.joinTime)}</td>
       <td>${rec.leaveTime ? formatDateTime(rec.leaveTime) : 'In Meeting'}</td>
@@ -1244,7 +1260,7 @@ socket.on('muted-by-host', ({ exceptId }) => {
     }
     syncMediaButtons();
     updateLocalTileState();
-    showToast('হোস্ট সবাইকে মিউট করেছেন।');
+    showToast('হোস্ট সবাইকে মিউট করেছেন। কথা বলতে চাইলে নিচের মিউট বাটনে ক্লিক করে আনমিউট করুন।');
   }
 });
 
