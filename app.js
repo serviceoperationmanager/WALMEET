@@ -36,6 +36,7 @@ const ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:global.stun.twilio.com:3478' },
     { urls: 'stun:stun.relay.metered.ca:80' },
     {
       urls: 'turn:openrelay.metered.ca:80',
@@ -458,6 +459,7 @@ function createOrGetVideoTile(participant, isLocal = false) {
 
   tile.innerHTML = `
     <video autoplay playsinline ${isLocal ? 'muted' : ''}></video>
+    ${isLocal ? '' : '<div class="conn-status-pill">🟡 সংযুক্ত হচ্ছে...</div>'}
     <div class="tile-fallback ${participant.camOn ? 'hidden' : ''}">
       <div class="avatar-circle lg">${escapeHtml(getInitial(participant.name))}</div>
       <span>${escapeHtml(participant.name)}</span>
@@ -553,6 +555,41 @@ async function createPeerConnection(remoteId, isInitiator) {
     }
   };
 
+  function setConnBadge(text, cls) {
+    const tile = document.getElementById(`tile-${remoteId}`);
+    if (!tile) return;
+    const pill = tile.querySelector('.conn-status-pill');
+    if (!pill) return;
+    pill.textContent = text;
+    pill.className = `conn-status-pill ${cls || ''}`;
+  }
+
+  pc.onconnectionstatechange = async () => {
+    const st = pc.connectionState;
+    if (st === 'connected') {
+      setConnBadge('🟢 লাইভ', 'connected');
+    } else if (st === 'connecting') {
+      setConnBadge('🟡 সংযুক্ত হচ্ছে...', '');
+    } else if (st === 'failed' || st === 'disconnected') {
+      setConnBadge('🔴 রিকানেক্ট...', 'failed');
+      // Try automatic ICE restart once if initiated
+      try {
+        if (typeof pc.restartIce === 'function') pc.restartIce();
+        if (isInitiator && pc.signalingState === 'stable') {
+          const offer = await pc.createOffer({
+            iceRestart: true,
+            offerToReceiveAudio: true,
+            offerToReceiveVideo: true
+          });
+          await pc.setLocalDescription(offer);
+          socket.emit('webrtc-offer', { to: remoteId, offer });
+        }
+      } catch (err) {
+        console.warn('ICE restart error:', err);
+      }
+    }
+  };
+
   pc.ontrack = (e) => {
     const remoteParticipant = state.participants.get(remoteId);
     if (!remoteParticipant) return;
@@ -570,6 +607,7 @@ async function createPeerConnection(remoteId, isInitiator) {
         showToast('শব্দ শুনতে স্ক্রিনে একবার ট্যাপ করুন।');
       });
     }
+    setConnBadge('🟢 লাইভ', 'connected');
 
     // Dedicated hidden audio element guarantees sound even when camera is off / mobile WebView
     if (e.track.kind === 'audio') {
@@ -1525,6 +1563,153 @@ socket.on('schedules-updated', ({ schedules }) => {
   renderSchedules();
 });
 
+// ========== PROFILE SETUP ==========
+const profileEls = {
+  openBtn: $('openProfileBtn'),
+  headerImg: $('headerProfileImg'),
+  headerInitial: $('headerProfileInitial'),
+  headerLabel: $('headerProfileLabel'),
+  modal: $('profileModal'),
+  closeBtn: $('closeProfileModal'),
+  cancelBtn: $('cancelProfileBtn'),
+  form: $('profileForm'),
+  photoInput: $('profilePhotoInput'),
+  photoPreview: $('profilePhotoPreview'),
+  photoInitial: $('profilePhotoInitial'),
+  removePhotoBtn: $('removeProfilePhotoBtn'),
+  nameInput: $('profileNameInput'),
+  titleInput: $('profileTitleInput'),
+  contactInput: $('profileContactInput')
+};
+
+let userProfile = {
+  name: '',
+  title: '',
+  contact: '',
+  photo: ''
+};
+let draftPhoto = '';
+
+function loadProfile() {
+  try {
+    const raw = localStorage.getItem('walmeet_profile');
+    if (raw) {
+      userProfile = { ...userProfile, ...JSON.parse(raw) };
+    }
+  } catch {}
+  if (!userProfile.name) {
+    userProfile.name = localStorage.getItem('walmeet_name') || '';
+  }
+  applyProfileToUI();
+}
+
+function applyProfileToUI() {
+  if (userProfile.name && !els.userNameInput.value) {
+    els.userNameInput.value = userProfile.name;
+    els.previewAvatarLetter.textContent = getInitial(userProfile.name);
+  }
+  if (profileEls.headerLabel) {
+    profileEls.headerLabel.textContent = userProfile.name ? userProfile.name.split(' ')[0] : 'প্রোফাইল';
+  }
+  if (userProfile.photo) {
+    if (profileEls.headerImg) {
+      profileEls.headerImg.src = userProfile.photo;
+      profileEls.headerImg.classList.remove('hidden');
+    }
+    if (profileEls.headerInitial) profileEls.headerInitial.classList.add('hidden');
+  } else {
+    if (profileEls.headerImg) profileEls.headerImg.classList.add('hidden');
+    if (profileEls.headerInitial) {
+      profileEls.headerInitial.classList.remove('hidden');
+      profileEls.headerInitial.textContent = userProfile.name ? getInitial(userProfile.name) : '👤';
+    }
+  }
+}
+
+function openProfileModal() {
+  draftPhoto = userProfile.photo || '';
+  profileEls.nameInput.value = userProfile.name || els.userNameInput.value.trim() || '';
+  profileEls.titleInput.value = userProfile.title || '';
+  profileEls.contactInput.value = userProfile.contact || '';
+  updateProfilePreview();
+  profileEls.modal.classList.remove('hidden');
+}
+
+function updateProfilePreview() {
+  if (draftPhoto) {
+    profileEls.photoPreview.src = draftPhoto;
+    profileEls.photoPreview.classList.remove('hidden');
+    profileEls.photoInitial.classList.add('hidden');
+  } else {
+    profileEls.photoPreview.classList.add('hidden');
+    profileEls.photoInitial.classList.remove('hidden');
+    profileEls.photoInitial.textContent = getInitial(profileEls.nameInput.value || 'W');
+  }
+}
+
+function closeProfileModal() {
+  profileEls.modal.classList.add('hidden');
+}
+
+if (profileEls.openBtn) profileEls.openBtn.addEventListener('click', openProfileModal);
+if (profileEls.closeBtn) profileEls.closeBtn.addEventListener('click', closeProfileModal);
+if (profileEls.cancelBtn) profileEls.cancelBtn.addEventListener('click', closeProfileModal);
+if (profileEls.modal) {
+  profileEls.modal.querySelector('.modal-backdrop').addEventListener('click', closeProfileModal);
+}
+if (profileEls.nameInput) {
+  profileEls.nameInput.addEventListener('input', updateProfilePreview);
+}
+if (profileEls.photoInput) {
+  profileEls.photoInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = 200;
+        c.height = 200;
+        const ctx = c.getContext('2d');
+        const size = Math.min(img.width, img.height);
+        ctx.drawImage(img, (img.width - size) / 2, (img.height - size) / 2, size, size, 0, 0, 200, 200);
+        draftPhoto = c.toDataURL('image/jpeg', 0.8);
+        updateProfilePreview();
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+if (profileEls.removePhotoBtn) {
+  profileEls.removePhotoBtn.addEventListener('click', () => {
+    draftPhoto = '';
+    updateProfilePreview();
+  });
+}
+if (profileEls.form) {
+  profileEls.form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    userProfile = {
+      name: profileEls.nameInput.value.trim(),
+      title: profileEls.titleInput.value.trim(),
+      contact: profileEls.contactInput.value.trim(),
+      photo: draftPhoto
+    };
+    localStorage.setItem('walmeet_profile', JSON.stringify(userProfile));
+    if (userProfile.name) {
+      localStorage.setItem('walmeet_name', userProfile.name);
+      els.userNameInput.value = userProfile.name;
+      els.previewAvatarLetter.textContent = getInitial(userProfile.name);
+    }
+    applyProfileToUI();
+    closeProfileModal();
+    showToast('প্রোফাইল সফলভাবে সেভ হয়েছে!');
+  });
+}
+
 // Start app
 initLobby();
+loadProfile();
 loadSchedules();

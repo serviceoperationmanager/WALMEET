@@ -30,6 +30,11 @@
       <div class="lobby-badges">
         <span class="pill-badge">💻 ল্যাপটপ ও 📱 মোবাইল</span>
         <span class="pill-badge accent">📸 অটো স্ন্যাপশট</span>
+        <button id="openProfileBtn" type="button" class="profile-header-btn" title="প্রোফাইল সেটআপ">
+          <img id="headerProfileImg" class="mini-avatar-img hidden" alt="Profile" />
+          <span id="headerProfileInitial" class="mini-avatar-letter">👤</span>
+          <span id="headerProfileLabel">প্রোফাইল</span>
+        </button>
       </div>
     </header>
 
@@ -287,6 +292,52 @@
         </button>
       </div>
     </footer>
+  </div>
+
+  <!-- ========== PROFILE SETUP MODAL ========== -->
+  <div id="profileModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content schedule-modal-box">
+      <button id="closeProfileModal" class="modal-close">✕</button>
+      <h2 class="modal-title">👤 প্রোফাইল সেটআপ</h2>
+      <p class="modal-subtitle">আপনার নাম, ছবি ও পদবী সেট করুন — মিটিংয়ে ও সিডিউলে অটো ব্যবহার হবে।</p>
+
+      <form id="profileForm" class="schedule-form">
+        <div class="profile-photo-row">
+          <div class="profile-avatar-preview">
+            <img id="profilePhotoPreview" class="hidden" alt="Profile Preview" />
+            <span id="profilePhotoInitial">W</span>
+          </div>
+          <div class="profile-photo-actions">
+            <label for="profilePhotoInput" class="btn-secondary sm" style="cursor:pointer;display:inline-block;">
+              📷 ছবি আপলোড করুন
+            </label>
+            <input id="profilePhotoInput" type="file" accept="image/*" class="hidden" />
+            <button id="removeProfilePhotoBtn" type="button" class="btn-danger-sm">ছবি মুছুন</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="profileNameInput">আপনার নাম <span class="req">*</span></label>
+          <input id="profileNameInput" type="text" placeholder="যেমন: শরিফুল ইসলাম" maxlength="60" required />
+        </div>
+
+        <div class="form-group">
+          <label for="profileTitleInput">পদবী / পরিচয় (ঐচ্ছিক)</label>
+          <input id="profileTitleInput" type="text" placeholder="যেমন: Service Operation Manager" maxlength="80" />
+        </div>
+
+        <div class="form-group">
+          <label for="profileContactInput">মোবাইল / ইমেইল (ঐচ্ছিক)</label>
+          <input id="profileContactInput" type="text" placeholder="যেমন: 017XXXXXXXX বা name@email.com" maxlength="100" />
+        </div>
+
+        <div class="modal-actions">
+          <button id="cancelProfileBtn" type="button" class="btn-secondary">বাতিল</button>
+          <button type="submit" class="btn-primary">💾 প্রোফাইল সেভ করুন</button>
+        </div>
+      </form>
+    </div>
   </div>
 
   <!-- ========== SCHEDULE MEETING MODAL ========== -->
