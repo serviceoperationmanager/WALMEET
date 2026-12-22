@@ -35,9 +35,29 @@ const state = {
 const ICE_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
-    { urls: 'stun:stun1.l.google.com:19302' }
-  ]
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    }
+  ],
+  iceCandidatePoolSize: 10
 };
+
+// Queue ICE candidates arriving before remoteDescription is set
+const pendingCandidates = new Map();
 
 // DOM References
 const $ = (id) => document.getElementById(id);
@@ -206,7 +226,11 @@ async function startPreviewMedia() {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-      audio: true
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
     });
     state.localStream = stream;
     els.previewVideo.srcObject = stream;
@@ -394,6 +418,8 @@ function leaveMeeting() {
 
   state.peers.forEach((pc) => pc.close());
   state.peers.clear();
+  pendingCandidates.clear();
+  document.querySelectorAll('audio[id^="audio-"]').forEach((el) => el.remove());
   state.participants.clear();
   state.attendance = [];
   state.chat = [];
@@ -531,15 +557,47 @@ async function createPeerConnection(remoteId, isInitiator) {
     const remoteParticipant = state.participants.get(remoteId);
     if (!remoteParticipant) return;
     const tile = createOrGetVideoTile(remoteParticipant, false);
+    const stream = (e.streams && e.streams[0]) ? e.streams[0] : new MediaStream([e.track]);
+
     const video = tile.querySelector('video');
-    if (video && video.srcObject !== e.streams[0]) {
-      video.srcObject = e.streams[0];
+    if (video) {
+      video.muted = false;
+      video.volume = 1.0;
+      if (video.srcObject !== stream) {
+        video.srcObject = stream;
+      }
+      video.play().catch(() => {
+        showToast('শব্দ শুনতে স্ক্রিনে একবার ট্যাপ করুন।');
+      });
+    }
+
+    // Dedicated hidden audio element guarantees sound even when camera is off / mobile WebView
+    if (e.track.kind === 'audio') {
+      let audioEl = document.getElementById(`audio-${remoteId}`);
+      if (!audioEl) {
+        audioEl = document.createElement('audio');
+        audioEl.id = `audio-${remoteId}`;
+        audioEl.autoplay = true;
+        audioEl.playsInline = true;
+        audioEl.controls = false;
+        audioEl.style.display = 'none';
+        document.body.appendChild(audioEl);
+      }
+      audioEl.muted = false;
+      audioEl.volume = 1.0;
+      if (audioEl.srcObject !== stream) {
+        audioEl.srcObject = stream;
+      }
+      audioEl.play().catch(() => {});
     }
   };
 
   if (isInitiator) {
     try {
-      const offer = await pc.createOffer();
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true
+      });
       await pc.setLocalDescription(offer);
       socket.emit('webrtc-offer', { to: remoteId, offer });
     } catch (err) {
@@ -549,6 +607,16 @@ async function createPeerConnection(remoteId, isInitiator) {
 
   return pc;
 }
+
+// Unlock audio autoplay on first user tap/click (Android & iOS requirement)
+document.addEventListener('click', () => {
+  document.querySelectorAll('audio, .video-tile:not(.local) video').forEach((el) => {
+    if (el.paused && el.srcObject) {
+      el.muted = false;
+      el.play().catch(() => {});
+    }
+  });
+}, { passive: true });
 
 // ========== SCREEN SHARING ==========
 async function toggleScreenShare() {
@@ -974,16 +1042,33 @@ socket.on('user-left', ({ socketId, name }) => {
     pc.close();
     state.peers.delete(socketId);
   }
+  pendingCandidates.delete(socketId);
+  const audioEl = document.getElementById(`audio-${socketId}`);
+  if (audioEl) audioEl.remove();
   state.participants.delete(socketId);
   removeVideoTile(socketId);
   renderParticipants();
   showToast(`${name || 'একজন সদস্য'} মিটিং ছেড়ে গেছেন।`);
 });
 
+async function flushPendingCandidates(peerId, pc) {
+  const queue = pendingCandidates.get(peerId);
+  if (!queue || !queue.length) return;
+  pendingCandidates.delete(peerId);
+  for (const cand of queue) {
+    try {
+      await pc.addIceCandidate(new RTCIceCandidate(cand));
+    } catch (err) {
+      console.warn('Queued ICE error:', err);
+    }
+  }
+}
+
 socket.on('webrtc-offer', async ({ from, offer }) => {
   const pc = await createPeerConnection(from, false);
   try {
     await pc.setRemoteDescription(new RTCSessionDescription(offer));
+    await flushPendingCandidates(from, pc);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
     socket.emit('webrtc-answer', { to: from, answer });
@@ -997,14 +1082,20 @@ socket.on('webrtc-answer', async ({ from, answer }) => {
   if (!pc) return;
   try {
     await pc.setRemoteDescription(new RTCSessionDescription(answer));
+    await flushPendingCandidates(from, pc);
   } catch (err) {
     console.warn('Handle answer error:', err);
   }
 });
 
 socket.on('webrtc-ice-candidate', async ({ from, candidate }) => {
+  if (!candidate) return;
   const pc = state.peers.get(from);
-  if (!pc || !candidate) return;
+  if (!pc || !pc.remoteDescription || !pc.remoteDescription.type) {
+    if (!pendingCandidates.has(from)) pendingCandidates.set(from, []);
+    pendingCandidates.get(from).push(candidate);
+    return;
+  }
   try {
     await pc.addIceCandidate(new RTCIceCandidate(candidate));
   } catch (err) {
