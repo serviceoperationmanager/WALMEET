@@ -30,6 +30,7 @@
       <div class="lobby-badges">
         <span class="pill-badge">💻 ল্যাপটপ ও 📱 মোবাইল</span>
         <span class="pill-badge accent">📸 অটো স্ন্যাপশট</span>
+        <button id="openSettingsLobbyBtn" type="button" class="pill-badge" style="cursor:pointer;" title="সেটিংস">⚙️ সেটিংস</button>
         <button id="openProfileBtn" type="button" class="profile-header-btn" title="প্রোফাইল সেটআপ">
           <img id="headerProfileImg" class="mini-avatar-img hidden" alt="Profile" />
           <span id="headerProfileInitial" class="mini-avatar-letter">👤</span>
@@ -149,6 +150,9 @@
         <span id="lockBadge" class="lock-badge hidden">🔒 লকড</span>
       </div>
       <div class="topbar-right">
+        <button id="openSettingsMeetingBtn" class="topbar-btn" title="অডিও, ভিডিও ও হোস্ট সেটিংস">
+          ⚙️ সেটিংস
+        </button>
         <button id="toggleViewBtn" class="topbar-btn" title="গ্রিড / স্পিকার ভিউ">
           <span id="viewModeLabel">গ্রিড ভিউ</span>
         </button>
@@ -216,9 +220,10 @@
 
         <!-- TAB 2: PARTICIPANTS -->
         <div id="tab-participants" class="tab-content">
-          <div id="hostControlsBar" class="host-controls hidden">
-            <button id="muteAllBtn" class="btn-secondary sm">🔇 সবাইকে মিউট করুন</button>
+          <div id="hostControlsBar" class="host-controls hidden" style="flex-wrap:wrap;">
+            <button id="muteAllBtn" class="btn-secondary sm">🔇 সবাইকে মিউট</button>
             <button id="toggleLockBtn" class="btn-secondary sm">🔒 মিটিং লক</button>
+            <button id="toggleRecordPermBtn" class="btn-secondary sm" title="অন্যরা রেকর্ড করতে পারবে কি না">⏺️ শুধু হোস্ট রেকর্ড</button>
           </div>
           <div id="participantsListContainer" class="participants-list"></div>
         </div>
@@ -292,6 +297,57 @@
         </button>
       </div>
     </footer>
+  </div>
+
+  <!-- ========== SETTINGS MODAL ========== -->
+  <div id="settingsModal" class="modal hidden">
+    <div class="modal-backdrop"></div>
+    <div class="modal-content schedule-modal-box">
+      <button id="closeSettingsModal" class="modal-close">✕</button>
+      <h2 class="modal-title">⚙️ অডিও, ভিডিও ও মিটিং সেটিংস</h2>
+      <p class="modal-subtitle">মাইক্রোফোন, স্পিকার ও ক্যামেরা নির্বাচন এবং টেস্ট করুন।</p>
+
+      <div class="form-group">
+        <label for="micDeviceSelect">🎤 মাইক্রোফোন (Audio Input)</label>
+        <select id="micDeviceSelect"></select>
+        <div class="mic-test-wrap">
+          <div class="mic-level-track"><div id="micLevelBar" class="mic-level-bar"></div></div>
+          <span class="mic-test-hint">কথা বললে সবুজ বার নড়বে</span>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="speakerDeviceSelect">🔊 স্পিকার (Audio Output)</label>
+        <div class="input-with-btn">
+          <select id="speakerDeviceSelect"></select>
+          <button id="testSpeakerBtn" type="button" class="btn-secondary sm">🔊 টেস্ট</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="camDeviceSelect">📹 ক্যামেরা (Video Input)</label>
+        <select id="camDeviceSelect"></select>
+      </div>
+
+      <div class="form-row-check">
+        <label class="checkbox-label">
+          <input id="mirrorVideoCheckbox" type="checkbox" checked />
+          <span>নিজের ভিডিও মিরর (উল্টো) করে দেখান</span>
+        </label>
+      </div>
+
+      <div id="settingsHostSection" class="form-row-check" style="padding:10px;background:rgba(37,99,235,0.12);border-radius:10px;border:1px solid rgba(59,130,246,0.3);">
+        <label class="checkbox-label">
+          <input id="allowParticipantRecordCheckbox" type="checkbox" />
+          <span>অংশগ্রহণকারীদের মিটিং রেকর্ড করার অনুমতি দিন (বন্ধ থাকলে <strong>শুধু হোস্ট</strong> রেকর্ড করতে পারবেন)</span>
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button id="refreshDevicesBtn" type="button" class="btn-secondary sm">↻ রিফ্রেশ ডিভাইস</button>
+        <button id="doneSettingsBtn" type="button" class="btn-primary">সম্পন্ন</button>
+      </div>
+    </div>
   </div>
 
   <!-- ========== PROFILE SETUP MODAL ========== -->

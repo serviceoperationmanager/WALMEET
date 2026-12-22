@@ -87,6 +87,7 @@ function getOrCreateRoom(roomId) {
       id: roomId,
       hostId: null,
       locked: false,
+      allowParticipantRecord: false,
       createdAt: new Date().toISOString(),
       participants: new Map(), // socketId -> info
       attendance: [], // array of attendance record objects
@@ -257,6 +258,7 @@ io.on('connection', (socket) => {
       roomId: cleanRoomId,
       self: participant,
       locked: room.locked,
+      allowParticipantRecord: !!room.allowParticipantRecord,
       participants: Array.from(room.participants.values()).filter((p) => p.id !== socket.id),
       chat: room.chat.slice(-100),
       attendance: sanitizeAttendanceList(room)
@@ -382,6 +384,35 @@ io.on('connection', (socket) => {
 
     room.locked = !room.locked;
     io.to(currentRoomId).emit('room-lock-updated', { locked: room.locked });
+  });
+
+  socket.on('host-toggle-record-perm', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.allowParticipantRecord = !room.allowParticipantRecord;
+    io.to(currentRoomId).emit('record-perm-updated', {
+      allowParticipantRecord: room.allowParticipantRecord
+    });
+  });
+
+  socket.on('host-mute-user', ({ targetId }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id || targetId === socket.id) return;
+    const target = room.participants.get(targetId);
+    if (!target) return;
+    target.micOn = false;
+    io.to(targetId).emit('muted-single-by-host');
+    io.to(currentRoomId).emit('participant-updated', { participant: target });
+  });
+
+  socket.on('host-request-unmute', ({ targetId }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id || targetId === socket.id) return;
+    io.to(targetId).emit('unmute-requested-by-host');
   });
 
   socket.on('host-remove-user', ({ targetId }) => {

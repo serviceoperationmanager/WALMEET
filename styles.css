@@ -202,6 +202,53 @@ html, body {
   border-color: rgba(239, 68, 68, 0.55);
 }
 
+.mic-test-wrap {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mic-level-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: #0f172a;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.mic-level-bar {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #10b981, #38bdf8);
+  transition: width 0.08s linear;
+}
+
+.mic-test-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.mute-user-btn {
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+}
+
+.mute-user-btn.muted {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fcd34d;
+}
+
+body.no-mirror #previewVideo,
+body.no-mirror .video-tile.local video:not(.screen-video) {
+  transform: none !important;
+}
+
 .lobby-main {
   flex: 1;
   width: 100%;

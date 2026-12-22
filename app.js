@@ -11,6 +11,7 @@ const state = {
   userName: '',
   isHost: false,
   locked: false,
+  allowParticipantRecord: false,
   micOn: true,
   camOn: true,
   handRaised: false,
@@ -735,6 +736,11 @@ async function toggleRecording() {
     return;
   }
 
+  if (!state.isHost && !state.allowParticipantRecord) {
+    showToast('শুধুমাত্র হোস্ট এই মিটিংটি রেকর্ড করতে পারবেন।');
+    return;
+  }
+
   try {
     const stream = navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia
       ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
@@ -860,6 +866,15 @@ function renderParticipants() {
   els.hostControlsBar.classList.toggle('hidden', !state.isHost);
   els.toggleLockBtn.textContent = state.locked ? '🔓 আনলক করুন' : '🔒 মিটিং লক';
   els.lockBadge.classList.toggle('hidden', !state.locked);
+  const recPermBtn = $('toggleRecordPermBtn');
+  if (recPermBtn) {
+    recPermBtn.textContent = state.allowParticipantRecord ? '⏺️ সবাই রেকর্ড পারবে' : '⏺️ শুধু হোস্ট রেকর্ড';
+  }
+  const recCheckbox = $('allowParticipantRecordCheckbox');
+  if (recCheckbox) {
+    recCheckbox.checked = !!state.allowParticipantRecord;
+    recCheckbox.disabled = !state.isHost;
+  }
 
   els.participantsListContainer.innerHTML = arr.map((p) => `
     <div class="p-row">
@@ -871,10 +886,25 @@ function renderParticipants() {
       <div class="p-actions">
         <span>${p.micOn ? '🎤' : '🔇'}</span>
         <span>${p.camOn ? '📹' : '🚫'}</span>
-        ${state.isHost && p.id !== socket.id ? `<button class="kick-btn" data-id="${p.id}">রিমুভ</button>` : ''}
+        ${state.isHost && p.id !== socket.id
+          ? `<button class="mute-user-btn ${p.micOn ? '' : 'muted'}" data-id="${p.id}" data-mic="${p.micOn ? '1' : '0'}">${p.micOn ? 'মিউট' : 'আনমিউট'}</button>
+             <button class="kick-btn" data-id="${p.id}">রিমুভ</button>`
+          : ''}
       </div>
     </div>
   `).join('');
+
+  els.participantsListContainer.querySelectorAll('.mute-user-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.id;
+      if (btn.dataset.mic === '1') {
+        socket.emit('host-mute-user', { targetId });
+      } else {
+        socket.emit('host-request-unmute', { targetId });
+        showToast('সদস্যকে আনমিউট করার অনুরোধ পাঠানো হয়েছে।');
+      }
+    });
+  });
 
   els.participantsListContainer.querySelectorAll('.kick-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1000,10 +1030,11 @@ socket.on('join-error', ({ message }) => {
   showLobbyError(message);
 });
 
-socket.on('room-joined', ({ roomId, self, locked, participants, chat, attendance }) => {
+socket.on('room-joined', ({ roomId, self, locked, allowParticipantRecord, participants, chat, attendance }) => {
   state.roomId = roomId;
   state.isHost = self.isHost;
   state.locked = locked;
+  state.allowParticipantRecord = !!allowParticipantRecord;
   state.participants.clear();
   state.participants.set(self.id, self);
   participants.forEach((p) => state.participants.set(p.id, p));
@@ -1166,6 +1197,33 @@ socket.on('room-lock-updated', ({ locked }) => {
   state.locked = locked;
   renderParticipants();
   showToast(locked ? 'হোস্ট মিটিংটি লক করেছেন।' : 'মিটিংটি আনলক করা হয়েছে।');
+});
+
+socket.on('record-perm-updated', ({ allowParticipantRecord }) => {
+  state.allowParticipantRecord = !!allowParticipantRecord;
+  renderParticipants();
+  showToast(allowParticipantRecord
+    ? 'হোস্ট সবাইকে রেকর্ডিংয়ের অনুমতি দিয়েছেন।'
+    : 'এখন শুধুমাত্র হোস্ট মিটিং রেকর্ড করতে পারবেন।');
+});
+
+socket.on('muted-single-by-host', () => {
+  if (state.micOn) {
+    state.micOn = false;
+    if (state.localStream) {
+      state.localStream.getAudioTracks().forEach((t) => { t.enabled = false; });
+    }
+    syncMediaButtons();
+    updateLocalTileState();
+    socket.emit('toggle-state', { micOn: false });
+    showToast('হোস্ট আপনাকে মিউট করেছেন।');
+  }
+});
+
+socket.on('unmute-requested-by-host', () => {
+  if (confirm('হোস্ট আপনাকে আনমিউট (মাইক চালু) করার অনুরোধ করেছেন। মাইক চালু করবেন?')) {
+    if (!state.micOn) toggleMic();
+  }
 });
 
 socket.on('promoted-to-host', () => {
@@ -1706,6 +1764,205 @@ if (profileEls.form) {
     applyProfileToUI();
     closeProfileModal();
     showToast('প্রোফাইল সফলভাবে সেভ হয়েছে!');
+  });
+}
+
+// ========== SETTINGS MODAL (AUDIO, VIDEO & HOST CONTROLS) ==========
+const setEls = {
+  openLobby: $('openSettingsLobbyBtn'),
+  openMeeting: $('openSettingsMeetingBtn'),
+  modal: $('settingsModal'),
+  closeBtn: $('closeSettingsModal'),
+  doneBtn: $('doneSettingsBtn'),
+  micSelect: $('micDeviceSelect'),
+  speakerSelect: $('speakerDeviceSelect'),
+  camSelect: $('camDeviceSelect'),
+  testSpeakerBtn: $('testSpeakerBtn'),
+  mirrorCheckbox: $('mirrorVideoCheckbox'),
+  recPermCheckbox: $('allowParticipantRecordCheckbox'),
+  refreshBtn: $('refreshDevicesBtn'),
+  micBar: $('micLevelBar'),
+  recPermBtn: $('toggleRecordPermBtn')
+};
+
+let micAnimId = null;
+let micAudioCtx = null;
+
+async function populateDevices() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const mics = devices.filter((d) => d.kind === 'audioinput');
+    const speakers = devices.filter((d) => d.kind === 'audiooutput');
+    const cams = devices.filter((d) => d.kind === 'videoinput');
+
+    const fill = (sel, list, fallback) => {
+      if (!sel) return;
+      const cur = sel.value;
+      sel.innerHTML = list.length
+        ? list.map((d, i) => `<option value="${escapeHtml(d.deviceId)}">${escapeHtml(d.label || `${fallback} ${i + 1}`)}</option>`).join('')
+        : `<option value="">${fallback} পাওয়া যায়নি</option>`;
+      if (cur && list.some((d) => d.deviceId === cur)) sel.value = cur;
+    };
+
+    fill(setEls.micSelect, mics, 'মাইক্রোফোন');
+    fill(setEls.speakerSelect, speakers, 'স্পিকার');
+    fill(setEls.camSelect, cams, 'ক্যামেরা');
+  } catch (err) {
+    console.warn('Enumerate devices error:', err);
+  }
+}
+
+function startMicMeter() {
+  stopMicMeter();
+  if (!state.localStream || !state.localStream.getAudioTracks().length) return;
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    micAudioCtx = new AudioCtx();
+    const src = micAudioCtx.createMediaStreamSource(state.localStream);
+    const analyser = micAudioCtx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    const tick = () => {
+      analyser.getByteFrequencyData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) sum += data[i];
+      const avg = sum / data.length;
+      const pct = Math.min(100, Math.round(avg * 2.2));
+      if (setEls.micBar) setEls.micBar.style.width = `${pct}%`;
+      micAnimId = requestAnimationFrame(tick);
+    };
+    tick();
+  } catch {}
+}
+
+function stopMicMeter() {
+  if (micAnimId) {
+    cancelAnimationFrame(micAnimId);
+    micAnimId = null;
+  }
+  if (micAudioCtx) {
+    micAudioCtx.close().catch(() => {});
+    micAudioCtx = null;
+  }
+  if (setEls.micBar) setEls.micBar.style.width = '0%';
+}
+
+function playTestChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+    osc.frequency.setValueAtTime(659.25, ctx.currentTime + 0.16);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.55);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.56);
+    showToast('স্পিকার টেস্ট সাউন্ড বাজছে...');
+  } catch {
+    showToast('স্পিকার টেস্ট চালানো যায়নি।');
+  }
+}
+
+async function switchMediaDevice(kind, deviceId) {
+  if (!deviceId || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  try {
+    const constraints = kind === 'audio'
+      ? { audio: { deviceId: { exact: deviceId }, echoCancellation: true, noiseSuppression: true, autoGainControl: true } }
+      : { video: { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 480 } } };
+    const newStream = await navigator.mediaDevices.getUserMedia(constraints);
+    const newTrack = kind === 'audio' ? newStream.getAudioTracks()[0] : newStream.getVideoTracks()[0];
+    if (!newTrack) return;
+
+    if (state.localStream) {
+      const oldTracks = kind === 'audio' ? state.localStream.getAudioTracks() : state.localStream.getVideoTracks();
+      oldTracks.forEach((t) => {
+        state.localStream.removeTrack(t);
+        t.stop();
+      });
+      newTrack.enabled = kind === 'audio' ? state.micOn : state.camOn;
+      state.localStream.addTrack(newTrack);
+    } else {
+      state.localStream = newStream;
+    }
+
+    // Replace track on all live peers
+    state.peers.forEach((pc) => {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === kind);
+      if (sender) sender.replaceTrack(newTrack).catch(() => {});
+    });
+
+    if (kind === 'video') {
+      els.previewVideo.srcObject = state.localStream;
+      const localTile = document.getElementById(`tile-${socket.id}`);
+      if (localTile) localTile.querySelector('video').srcObject = state.localStream;
+    } else {
+      startMicMeter();
+    }
+    showToast(kind === 'audio' ? 'মাইক্রোফোন পরিবর্তন হয়েছে।' : 'ক্যামেরা পরিবর্তন হয়েছে।');
+  } catch {
+    showToast('ডিভাইস পরিবর্তন করা যায়নি।');
+  }
+}
+
+function openSettingsModal() {
+  setEls.modal.classList.remove('hidden');
+  if (setEls.recPermCheckbox) {
+    setEls.recPermCheckbox.checked = !!state.allowParticipantRecord;
+    setEls.recPermCheckbox.disabled = state.roomId ? !state.isHost : false;
+  }
+  populateDevices();
+  startMicMeter();
+}
+
+function closeSettingsModal() {
+  setEls.modal.classList.add('hidden');
+  stopMicMeter();
+}
+
+if (setEls.openLobby) setEls.openLobby.addEventListener('click', openSettingsModal);
+if (setEls.openMeeting) setEls.openMeeting.addEventListener('click', openSettingsModal);
+if (setEls.closeBtn) setEls.closeBtn.addEventListener('click', closeSettingsModal);
+if (setEls.doneBtn) setEls.doneBtn.addEventListener('click', closeSettingsModal);
+if (setEls.modal) setEls.modal.querySelector('.modal-backdrop').addEventListener('click', closeSettingsModal);
+if (setEls.refreshBtn) setEls.refreshBtn.addEventListener('click', populateDevices);
+if (setEls.testSpeakerBtn) setEls.testSpeakerBtn.addEventListener('click', playTestChime);
+if (setEls.micSelect) setEls.micSelect.addEventListener('change', () => switchMediaDevice('audio', setEls.micSelect.value));
+if (setEls.camSelect) setEls.camSelect.addEventListener('change', () => switchMediaDevice('video', setEls.camSelect.value));
+if (setEls.speakerSelect) {
+  setEls.speakerSelect.addEventListener('change', () => {
+    const sinkId = setEls.speakerSelect.value;
+    document.querySelectorAll('audio, .video-tile:not(.local) video').forEach((el) => {
+      if (typeof el.setSinkId === 'function' && sinkId) {
+        el.setSinkId(sinkId).catch(() => {});
+      }
+    });
+    showToast('স্পিকার নির্বাচন আপডেট হয়েছে।');
+  });
+}
+if (setEls.mirrorCheckbox) {
+  setEls.mirrorCheckbox.addEventListener('change', () => {
+    document.body.classList.toggle('no-mirror', !setEls.mirrorCheckbox.checked);
+  });
+}
+if (setEls.recPermCheckbox) {
+  setEls.recPermCheckbox.addEventListener('change', () => {
+    if (state.isHost && state.roomId) {
+      socket.emit('host-toggle-record-perm');
+    }
+  });
+}
+if (setEls.recPermBtn) {
+  setEls.recPermBtn.addEventListener('click', () => {
+    if (state.isHost && state.roomId) {
+      socket.emit('host-toggle-record-perm');
+    }
   });
 }
 
