@@ -63,6 +63,9 @@
                 <rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>
               </svg>
             </button>
+            <button id="previewBlurBtn" class="icon-btn round" title="Toggle Background Blur" style="font-size:0.7rem;font-weight:700;">
+              Blur
+            </button>
           </div>
         </div>
         <div class="preview-notice">
@@ -156,12 +159,37 @@
         <span id="lockBadge" class="lock-badge hidden">🔒 Locked</span>
       </div>
       <div class="topbar-right">
+        <button id="openProfileMeetingBtn" class="topbar-btn" title="Profile Photo & Setup">
+          👤 Profile
+        </button>
+        <button id="toggleBlurMeetingBtn" class="topbar-btn" title="Toggle Background Blur">
+          🌫 Blur
+        </button>
         <button id="openSettingsMeetingBtn" class="topbar-btn" title="Audio, Video & Host Settings">
           ⚙️ Settings
         </button>
-        <button id="toggleViewBtn" class="topbar-btn" title="Toggle Grid / Speaker View">
-          <span id="viewModeLabel">Grid View</span>
-        </button>
+        <div class="view-menu-wrap">
+          <button id="toggleViewBtn" class="topbar-btn view-trigger-btn" title="Change Video Layout">
+            <span id="viewModeLabel">⊞ Gallery</span> ▾
+          </button>
+          <div id="viewModeMenu" class="view-mode-menu hidden">
+            <button type="button" class="view-opt" data-view="speaker">
+              <span class="view-check">✓</span><span>Speaker</span><span class="view-ico">▤</span>
+            </button>
+            <button type="button" class="view-opt active" data-view="gallery">
+              <span class="view-check">✓</span><span>Gallery</span><span class="view-ico">⊞</span>
+            </button>
+            <button type="button" class="view-opt" data-view="dynamic">
+              <span class="view-check">✓</span><span>Dynamic gallery</span><span class="view-ico">▥</span>
+            </button>
+            <button type="button" class="view-opt" data-view="multi-speaker">
+              <span class="view-check">✓</span><span>Multi-speaker</span><span class="view-ico">▦</span>
+            </button>
+            <button type="button" class="view-opt" data-view="immersive">
+              <span class="view-check">✓</span><span>Immersive</span><span class="view-ico">🖼</span>
+            </button>
+          </div>
+        </div>
         <button id="topAttendanceBtn" class="topbar-btn accent-btn" title="Attendance & Snapshots">
           📸 Attendance (<span id="attendanceCountTop">0</span>)
         </button>
@@ -360,10 +388,14 @@
         <select id="camDeviceSelect"></select>
       </div>
 
-      <div class="form-row-check">
+      <div class="form-row-check" style="display:flex;flex-direction:column;gap:8px;">
         <label class="checkbox-label">
           <input id="mirrorVideoCheckbox" type="checkbox" checked />
           <span>Mirror my video preview</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="blurBgCheckbox" type="checkbox" />
+          <span>🌫 Blur my video background (soft focus)</span>
         </label>
       </div>
 
@@ -371,6 +403,10 @@
         <label class="checkbox-label">
           <input id="allowParticipantRecordCheckbox" type="checkbox" />
           <span>Allow participants to record (when unchecked, <strong>Host only</strong> can record)</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="allowParticipantDownloadCheckbox" type="checkbox" />
+          <span>Allow participants to download PDF/Excel Attendance (when unchecked, <strong>Host only</strong>)</span>
         </label>
         <label class="checkbox-label">
           <input id="waitingRoomSettingsCheckbox" type="checkbox" />

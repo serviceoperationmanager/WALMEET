@@ -164,6 +164,7 @@ function getOrCreateRoom(roomId) {
       locked: false,
       waitingRoomEnabled: false,
       allowParticipantRecord: false,
+      allowParticipantDownload: false,
       createdAt: new Date().toISOString(),
       participants: new Map(), // socketId -> info
       waitingRoom: new Map(), // socketId -> pending participant info
@@ -277,7 +278,7 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
 io.on('connection', (socket) => {
   let currentRoomId = null;
 
-  socket.on('join-room', ({ roomId, userName, phone, isHost, micOn, camOn, snapshot }) => {
+  socket.on('join-room', ({ roomId, userName, phone, photo, isHost, micOn, camOn, snapshot }) => {
     const cleanRoomId = String(roomId || '').trim().toUpperCase();
     const cleanName = String(userName || 'Guest').trim().slice(0, 60);
     const cleanPhone = String(phone || '').trim().replace(/[^\d+\-\s]/g, '').slice(0, 20);
@@ -310,6 +311,7 @@ io.on('connection', (socket) => {
         id: socket.id,
         name: cleanName,
         phone: cleanPhone,
+        photo: typeof photo === 'string' ? photo.slice(0, 120000) : '',
         micOn: micOn !== false,
         camOn: camOn !== false,
         snapshot: snapshot || null,
@@ -326,10 +328,10 @@ io.on('connection', (socket) => {
       return;
     }
 
-    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, cleanPhone, assignedHost, micOn, camOn, snapshot);
+    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, cleanPhone, photo, assignedHost, micOn, camOn, snapshot);
   });
 
-  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, cleanPhone, assignedHost, micOn, camOn, snapshot) {
+  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, cleanPhone, photo, assignedHost, micOn, camOn, snapshot) {
     targetSocket.join(cleanRoomId);
     if (assignedHost) {
       room.hostId = targetSocket.id;
@@ -343,6 +345,7 @@ io.on('connection', (socket) => {
       recordId,
       name: cleanName,
       phone: cleanPhone,
+      photo: typeof photo === 'string' ? photo.slice(0, 120000) : '',
       isHost: assignedHost,
       micOn: micOn !== false,
       camOn: camOn !== false,
@@ -376,6 +379,7 @@ io.on('connection', (socket) => {
       waitingRoomEnabled: !!room.waitingRoomEnabled,
       waitingRoom: assignedHost ? Array.from(room.waitingRoom.values()) : [],
       allowParticipantRecord: !!room.allowParticipantRecord,
+      allowParticipantDownload: !!room.allowParticipantDownload,
       participants: Array.from(room.participants.values()).filter((p) => p.id !== targetSocket.id),
       chat: room.chat.slice(-100),
       attendance: sanitizeAttendanceList(room)
@@ -530,6 +534,7 @@ io.on('connection', (socket) => {
         currentRoomId,
         pending.name,
         pending.phone || '',
+        pending.photo || '',
         false,
         pending.micOn,
         pending.camOn,
@@ -559,6 +564,7 @@ io.on('connection', (socket) => {
           currentRoomId,
           pending.name,
           pending.phone || '',
+          pending.photo || '',
           false,
           pending.micOn,
           pending.camOn,
@@ -605,6 +611,37 @@ io.on('connection', (socket) => {
     io.to(currentRoomId).emit('record-perm-updated', {
       allowParticipantRecord: room.allowParticipantRecord
     });
+  });
+
+  socket.on('host-toggle-download-perm', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.allowParticipantDownload = !room.allowParticipantDownload;
+    io.to(currentRoomId).emit('download-perm-updated', {
+      allowParticipantDownload: room.allowParticipantDownload
+    });
+  });
+
+  socket.on('request-download-perm', ({ type }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || !room.hostId) return;
+    const p = room.participants.get(socket.id);
+    if (!p) return;
+    io.to(room.hostId).emit('download-perm-requested', {
+      requesterId: socket.id,
+      requesterName: p.name,
+      fileType: type === 'pdf' ? 'PDF/Print' : 'CSV/Excel'
+    });
+  });
+
+  socket.on('host-respond-download-perm', ({ targetId, allowed }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+    io.to(targetId).emit('download-perm-response', { allowed: !!allowed });
   });
 
   socket.on('host-mute-user', ({ targetId }) => {

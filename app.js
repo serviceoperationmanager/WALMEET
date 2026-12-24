@@ -14,6 +14,8 @@ const state = {
   waitingRoomEnabled: false,
   waitingRoom: [],
   allowParticipantRecord: false,
+  allowParticipantDownload: false,
+  downloadApprovedForMe: false,
   micOn: true,
   camOn: true,
   handRaised: false,
@@ -417,6 +419,7 @@ function joinMeeting() {
     roomId,
     userName,
     phone,
+    photo: (typeof userProfile !== 'undefined' && userProfile.photo) ? userProfile.photo : '',
     isHost: els.hostCheckbox.checked,
     micOn: state.micOn,
     camOn: state.camOn,
@@ -544,7 +547,7 @@ function createOrGetVideoTile(participant, isLocal = false) {
     ${isLocal ? '' : '<div class="conn-status-pill">🟡 Connecting...</div>'}
     ${!isLocal ? `<button type="button" class="tile-remove-btn ${state.isHost ? '' : 'hidden'}" data-id="${escapeHtml(participant.id)}" title="Remove participant">🚫 Remove</button>` : ''}
     <div class="tile-fallback ${participant.camOn ? 'hidden' : ''}">
-      <div class="avatar-circle lg">${escapeHtml(getInitial(participant.name))}</div>
+      <div class="avatar-circle lg">${participant.photo ? `<img class="avatar-photo" src="${participant.photo}" alt="${escapeHtml(participant.name)}" />` : escapeHtml(getInitial(participant.name))}</div>
       <span>${escapeHtml(participant.name)}</span>
     </div>
     <div class="tile-hand-badge ${participant.handRaised ? '' : 'hidden'}">✋ Hand Raised</div>
@@ -998,7 +1001,7 @@ function renderParticipants() {
 
   els.participantsListContainer.innerHTML = arr.map((p) => `
     <div class="p-row">
-      <div class="avatar-circle">${escapeHtml(getInitial(p.name))}</div>
+      <div class="avatar-circle">${p.photo ? `<img class="avatar-photo" src="${p.photo}" alt="${escapeHtml(p.name)}" />` : escapeHtml(getInitial(p.name))}</div>
       <div class="p-info">
         <div class="p-name">${escapeHtml(p.name)}${p.id === socket.id ? ' (You)' : ''}</div>
         <div class="p-role">${p.phone ? `📞 ${escapeHtml(p.phone)} • ` : ''}${p.isHost ? 'Host' : 'Participant'} ${p.handRaised ? '• ✋ Hand Raised' : ''}</div>
@@ -1314,13 +1317,15 @@ async function connectLiveKitSFU(roomId, self) {
   }
 }
 
-socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, participants, chat, attendance }) => {
+socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, allowParticipantDownload, participants, chat, attendance }) => {
   state.roomId = roomId;
   state.isHost = self.isHost;
   state.locked = locked;
   state.waitingRoomEnabled = !!waitingRoomEnabled;
   state.waitingRoom = Array.isArray(waitingRoom) ? waitingRoom : [];
   state.allowParticipantRecord = !!allowParticipantRecord;
+  state.allowParticipantDownload = !!allowParticipantDownload;
+  state.downloadApprovedForMe = false;
   const wrOverlay = $('waitingRoomOverlay');
   if (wrOverlay) wrOverlay.classList.add('hidden');
   state.participants.clear();
@@ -1378,6 +1383,7 @@ socket.on('user-joined', ({ participant, attendance }) => {
   createOrGetVideoTile(participant, false);
   renderParticipants();
   renderAttendance();
+  playJoinBeep();
   showToast(`${participant.name} joined the meeting (snapshot saved).`);
 });
 
@@ -1529,8 +1535,39 @@ socket.on('waiting-room-updated', ({ waitingRoom, newApplicant }) => {
   state.waitingRoom = Array.isArray(waitingRoom) ? waitingRoom : [];
   renderWaitingRoom();
   if (newApplicant && newApplicant.name) {
+    playJoinBeep();
     showToast(`⏳ ${newApplicant.name} is waiting in the Waiting Room! (Check Participants tab)`);
     if (state.isHost) switchTab('participants');
+  }
+});
+
+socket.on('download-perm-updated', ({ allowParticipantDownload }) => {
+  state.allowParticipantDownload = !!allowParticipantDownload;
+  const chk = $('allowParticipantDownloadCheckbox');
+  if (chk) chk.checked = !!allowParticipantDownload;
+  showToast(allowParticipantDownload
+    ? 'Host allowed everyone to download the Attendance Sheet.'
+    : 'Only the Host can download the Attendance Sheet now.');
+});
+
+socket.on('download-perm-requested', ({ requesterId, requesterName, fileType }) => {
+  playJoinBeep();
+  const allowed = confirm(`${requesterName} is requesting permission to download the ${fileType} Attendance Sheet.\n\nAllow this download?`);
+  socket.emit('host-respond-download-perm', { targetId: requesterId, allowed });
+});
+
+socket.on('download-perm-response', ({ allowed }) => {
+  if (allowed) {
+    state.downloadApprovedForMe = true;
+    showToast('✅ Host approved your Attendance Sheet download!');
+    if (pendingDownloadType) {
+      const t = pendingDownloadType;
+      pendingDownloadType = null;
+      handleDownloadRequest(t);
+    }
+  } else {
+    pendingDownloadType = null;
+    showToast('❌ The Host declined your download request.');
   }
 });
 
@@ -1665,10 +1702,40 @@ els.copyInviteBtn.addEventListener('click', async () => {
   }
 });
 
-els.toggleViewBtn.addEventListener('click', () => {
-  state.viewMode = state.viewMode === 'grid' ? 'speaker' : 'grid';
-  els.videoStage.classList.toggle('speaker-mode', state.viewMode === 'speaker');
-  els.viewModeLabel.textContent = state.viewMode === 'grid' ? 'Grid View' : 'Speaker View';
+els.toggleViewBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const menu = $('viewModeMenu');
+  if (menu) menu.classList.toggle('hidden');
+});
+
+document.addEventListener('click', () => {
+  const menu = $('viewModeMenu');
+  if (menu) menu.classList.add('hidden');
+});
+
+const VIEW_LABELS = {
+  speaker: '▤ Speaker',
+  gallery: '⊞ Gallery',
+  dynamic: '▥ Dynamic',
+  'multi-speaker': '▦ Multi-speaker',
+  immersive: '🖼 Immersive'
+};
+
+document.querySelectorAll('.view-opt').forEach((opt) => {
+  opt.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mode = opt.dataset.view;
+    state.viewMode = mode;
+    els.videoStage.classList.remove('speaker-mode', 'dynamic-mode', 'multi-speaker-mode', 'immersive-mode');
+    if (mode !== 'gallery') {
+      els.videoStage.classList.add(`${mode}-mode`);
+    }
+    document.querySelectorAll('.view-opt').forEach((b) => b.classList.toggle('active', b === opt));
+    els.viewModeLabel.textContent = VIEW_LABELS[mode] || '⊞ Gallery';
+    const menu = $('viewModeMenu');
+    if (menu) menu.classList.add('hidden');
+    showToast(`View changed to ${VIEW_LABELS[mode] || mode}`);
+  });
 });
 
 els.topAttendanceBtn.addEventListener('click', () => switchTab('attendance'));
@@ -1697,13 +1764,33 @@ els.attGalleryViewBtn.addEventListener('click', () => {
   els.attendanceListContainer.classList.add('hidden');
 });
 
-els.downloadCsvBtn.addEventListener('click', () => {
-  if (!state.roomId) return;
-  window.location.href = `/api/room/${encodeURIComponent(state.roomId)}/attendance.csv`;
-  showToast('Downloading Attendance CSV sheet...');
-});
+let pendingDownloadType = null;
 
-els.printReportBtn.addEventListener('click', printAttendanceReport);
+function canDownloadAttendance() {
+  return state.isHost || state.allowParticipantDownload || state.downloadApprovedForMe;
+}
+
+function handleDownloadRequest(type) {
+  if (!state.roomId) return;
+  if (canDownloadAttendance()) {
+    if (type === 'csv') {
+      window.location.href = `/api/room/${encodeURIComponent(state.roomId)}/attendance.csv`;
+      showToast('Downloading Attendance CSV sheet...');
+    } else {
+      printAttendanceReport();
+    }
+    return;
+  }
+
+  if (confirm(`Only the Host can download the ${type === 'pdf' ? 'PDF/Print' : 'CSV/Excel'} Attendance Sheet.\nSend a permission request to the Host?`)) {
+    pendingDownloadType = type;
+    socket.emit('request-download-perm', { type });
+    showToast('Permission request sent to the Host. Please wait...');
+  }
+}
+
+els.downloadCsvBtn.addEventListener('click', () => handleDownloadRequest('csv'));
+els.printReportBtn.addEventListener('click', () => handleDownloadRequest('pdf'));
 
 els.retakeSnapshotBtn.addEventListener('click', () => {
   const localTile = document.getElementById(`tile-${socket.id}`);
@@ -2334,7 +2421,72 @@ if (cancelWaitingBtnEl) {
   });
 }
 
+// ========== JOIN BEEP, BACKGROUND BLUR, MEETING PROFILE & DOWNLOAD PERMISSION ==========
+function playJoinBeep() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.setValueAtTime(880, now + 0.11);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.35);
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch {}
+}
+
+let bgBlurEnabled = localStorage.getItem('walmeet_bg_blur') === '1';
+
+function applyBgBlur() {
+  document.body.classList.toggle('bg-blur-on', bgBlurEnabled);
+  const b1 = $('previewBlurBtn');
+  const b2 = $('toggleBlurMeetingBtn');
+  const chk = $('blurBgCheckbox');
+  if (b1) b1.classList.toggle('blur-active', bgBlurEnabled);
+  if (b2) b2.classList.toggle('blur-active', bgBlurEnabled);
+  if (chk) chk.checked = bgBlurEnabled;
+}
+
+function toggleBgBlur() {
+  bgBlurEnabled = !bgBlurEnabled;
+  localStorage.setItem('walmeet_bg_blur', bgBlurEnabled ? '1' : '0');
+  applyBgBlur();
+  showToast(bgBlurEnabled ? '🌫 Background Blur enabled.' : 'Background Blur turned off.');
+}
+
+const previewBlurBtn = $('previewBlurBtn');
+const meetingBlurBtn = $('toggleBlurMeetingBtn');
+const blurBgCheckbox = $('blurBgCheckbox');
+if (previewBlurBtn) previewBlurBtn.addEventListener('click', toggleBgBlur);
+if (meetingBlurBtn) meetingBlurBtn.addEventListener('click', toggleBgBlur);
+if (blurBgCheckbox) blurBgCheckbox.addEventListener('change', () => {
+  bgBlurEnabled = !!blurBgCheckbox.checked;
+  localStorage.setItem('walmeet_bg_blur', bgBlurEnabled ? '1' : '0');
+  applyBgBlur();
+});
+
+const openProfileMeetingBtn = $('openProfileMeetingBtn');
+if (openProfileMeetingBtn) openProfileMeetingBtn.addEventListener('click', openProfileModal);
+
+const dlPermChk = $('allowParticipantDownloadCheckbox');
+if (dlPermChk) {
+  dlPermChk.addEventListener('change', () => {
+    if (state.isHost && state.roomId) {
+      socket.emit('host-toggle-download-perm');
+    }
+  });
+}
+
 // Start app
+applyBgBlur();
 initLobby();
 loadProfile();
 loadSchedules();
