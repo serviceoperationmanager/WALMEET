@@ -542,6 +542,7 @@ function createOrGetVideoTile(participant, isLocal = false) {
   tile.innerHTML = `
     <video autoplay playsinline ${isLocal ? 'muted' : ''}></video>
     ${isLocal ? '' : '<div class="conn-status-pill">🟡 Connecting...</div>'}
+    ${!isLocal ? `<button type="button" class="tile-remove-btn ${state.isHost ? '' : 'hidden'}" data-id="${escapeHtml(participant.id)}" title="Remove participant">🚫 Remove</button>` : ''}
     <div class="tile-fallback ${participant.camOn ? 'hidden' : ''}">
       <div class="avatar-circle lg">${escapeHtml(getInitial(participant.name))}</div>
       <span>${escapeHtml(participant.name)}</span>
@@ -562,6 +563,16 @@ function createOrGetVideoTile(participant, isLocal = false) {
     els.videoGrid.prepend(tile);
   } else {
     els.videoGrid.appendChild(tile);
+    const removeBtn = tile.querySelector('.tile-remove-btn');
+    if (removeBtn) {
+      removeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const pName = participant.name || 'this participant';
+        if (confirm(`Are you sure you want to remove ${pName} from the meeting?`)) {
+          socket.emit('host-remove-user', { targetId: participant.id });
+        }
+      });
+    }
   }
   updateGridLayoutClass();
   return tile;
@@ -729,8 +740,11 @@ async function createPeerConnection(remoteId, isInitiator) {
   return pc;
 }
 
-// Unlock audio autoplay on first user tap/click (Android & iOS requirement)
+// Unlock audio autoplay on first user tap/click (Android, iOS & Desktop browsers)
 document.addEventListener('click', () => {
+  if (state.livekitRoom && typeof state.livekitRoom.startAudio === 'function') {
+    state.livekitRoom.startAudio().catch(() => {});
+  }
   document.querySelectorAll('audio, .video-tile:not(.local) video').forEach((el) => {
     if (el.paused && el.srcObject) {
       el.muted = false;
@@ -957,6 +971,9 @@ function renderParticipants() {
   if (els.endMeetingBtn) {
     els.endMeetingBtn.classList.toggle('hidden', !state.isHost);
   }
+  document.querySelectorAll('.tile-remove-btn').forEach((btn) => {
+    btn.classList.toggle('hidden', !state.isHost);
+  });
   els.toggleLockBtn.textContent = state.locked ? '🔓 Unlock Meeting' : '🔒 Lock Meeting';
   els.lockBadge.classList.toggle('hidden', !state.locked);
   const wrBtn = $('toggleWaitingRoomBtn');
@@ -1263,6 +1280,26 @@ async function connectLiveKitSFU(roomId, self) {
     await lkRoom.connect(url, token);
     state.livekitRoom = lkRoom;
     state.usingLiveKit = true;
+
+    // Attach any tracks already published by participants before we connected
+    try {
+      lkRoom.remoteParticipants.forEach((remoteP) => {
+        remoteP.trackPublications.forEach((pub) => {
+          if (pub.isSubscribed && pub.track) {
+            attachRemoteTrack(pub.track, remoteP);
+          }
+        });
+      });
+    } catch (err) {
+      console.warn('Attach existing LiveKit tracks error:', err);
+    }
+
+    // Unlock audio playback explicitly for browsers (Chrome / Safari / Edge)
+    if (typeof lkRoom.startAudio === 'function') {
+      lkRoom.startAudio().catch(() => {
+        showToast('Tap anywhere on the screen to hear audio.');
+      });
+    }
 
     // Publish local camera & mic via LiveKit SFU
     await lkRoom.localParticipant.setMicrophoneEnabled(!!state.micOn).catch(() => {});
