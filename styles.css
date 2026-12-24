@@ -231,6 +231,35 @@ html, body {
   white-space: nowrap;
 }
 
+/* Make Host button inside Participants list */
+.make-host-btn {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.make-host-btn:hover {
+  background: #d97706;
+  color: #fff;
+}
+
+/* Guest invite-link mode: hide host checkbox, schedule button, upcoming schedules & New ID */
+body.invite-guest-mode .join-card .form-row-check,
+body.invite-guest-mode #openScheduleModalBtn,
+body.invite-guest-mode .schedules-section,
+body.invite-guest-mode #generateRoomBtn {
+  display: none !important;
+}
+
+body.invite-guest-mode #roomIdInput {
+  opacity: 0.85;
+  cursor: not-allowed;
+}
+
+/* Host-only mute button */
 .mute-user-btn {
   background: rgba(59, 130, 246, 0.22);
   color: #93c5fd;

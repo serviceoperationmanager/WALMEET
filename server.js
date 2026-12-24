@@ -675,6 +675,26 @@ io.on('connection', (socket) => {
     io.to(targetId).emit('share-perm-response', { allowed: !!allowed });
   });
 
+  socket.on('host-make-host', ({ targetId }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id || targetId === socket.id) return;
+
+    const oldHost = room.participants.get(socket.id);
+    const newHost = room.participants.get(targetId);
+    if (!newHost) return;
+
+    if (oldHost) oldHost.isHost = false;
+    newHost.isHost = true;
+    room.hostId = targetId;
+
+    io.to(currentRoomId).emit('participants-sync', {
+      participants: Array.from(room.participants.values())
+    });
+    io.to(targetId).emit('promoted-to-host');
+    io.to(socket.id).emit('demoted-from-host', { newHostName: newHost.name });
+  });
+
   socket.on('host-mute-user', ({ targetId }) => {
     if (!currentRoomId) return;
     const room = rooms.get(currentRoomId);

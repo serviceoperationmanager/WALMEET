@@ -214,6 +214,11 @@ function initLobby() {
   els.roomIdInput.value = urlRoom ? urlRoom.toUpperCase() : generateRoomId();
   if (urlRoom) {
     els.hostCheckbox.checked = false;
+    els.roomIdInput.readOnly = true;
+    document.body.classList.add('invite-guest-mode');
+  } else {
+    els.roomIdInput.readOnly = false;
+    document.body.classList.remove('invite-guest-mode');
   }
 
   const savedName = localStorage.getItem('walmeet_name');
@@ -1074,12 +1079,23 @@ function renderParticipants() {
         <span>${p.micOn ? '🎤' : '🔇'}</span>
         <span>${p.camOn ? '📹' : '🚫'}</span>
         ${state.isHost && p.id !== socket.id
-          ? `<button class="mute-user-btn ${p.micOn ? '' : 'muted'}" data-id="${p.id}" data-mic="${p.micOn ? '1' : '0'}">${p.micOn ? 'Mute' : 'Unmute'}</button>
+          ? `<button class="make-host-btn" data-id="${p.id}" data-name="${escapeHtml(p.name)}" title="Transfer Host role">👑 Make Host</button>
+             <button class="mute-user-btn ${p.micOn ? '' : 'muted'}" data-id="${p.id}" data-mic="${p.micOn ? '1' : '0'}">${p.micOn ? 'Mute' : 'Unmute'}</button>
              <button class="kick-btn" data-id="${p.id}">Remove</button>`
           : ''}
       </div>
     </div>
   `).join('');
+
+  els.participantsListContainer.querySelectorAll('.make-host-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetId = btn.dataset.id;
+      const targetName = btn.dataset.name || 'this participant';
+      if (confirm(`Transfer Host control to ${targetName}?`)) {
+        socket.emit('host-make-host', { targetId });
+      }
+    });
+  });
 
   els.participantsListContainer.querySelectorAll('.mute-user-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1684,7 +1700,14 @@ socket.on('unmute-requested-by-host', () => {
 socket.on('promoted-to-host', () => {
   state.isHost = true;
   renderParticipants();
-  showToast('You are now the Host of this meeting.');
+  playJoinBeep();
+  showToast('👑 You are now the Host of this meeting.');
+});
+
+socket.on('demoted-from-host', ({ newHostName }) => {
+  state.isHost = false;
+  renderParticipants();
+  showToast(`Host role transferred to ${newHostName || 'another participant'}.`);
 });
 
 socket.on('removed-by-host', ({ message }) => {
