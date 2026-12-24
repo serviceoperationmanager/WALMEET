@@ -466,6 +466,55 @@ function updateGridLayoutClass() {
   else if (count === 3) els.videoGrid.classList.add('count-3');
   else if (count === 4) els.videoGrid.classList.add('count-4');
   else els.videoGrid.classList.add('count-many');
+  syncScreenShareSpotlight();
+}
+
+function syncScreenShareSpotlight() {
+  const participantsArr = Array.from(state.participants.values());
+  const sharer = participantsArr.find((p) => p.isSharingScreen);
+
+  // Remove old banner if present
+  const oldBanner = document.getElementById('screenShareBanner');
+  if (oldBanner) oldBanner.remove();
+
+  // Clear .is-sharing flags
+  document.querySelectorAll('.video-tile.is-sharing').forEach((el) => el.classList.remove('is-sharing'));
+
+  if (!sharer) {
+    els.videoStage.classList.remove('screen-share-mode');
+    return;
+  }
+
+  const sharerTile = document.getElementById(`tile-${sharer.id}`);
+  if (!sharerTile) {
+    els.videoStage.classList.remove('screen-share-mode');
+    return;
+  }
+
+  els.videoStage.classList.add('screen-share-mode');
+  sharerTile.classList.add('is-sharing');
+
+  const banner = document.createElement('div');
+  banner.id = 'screenShareBanner';
+  banner.className = 'screen-share-banner';
+  banner.innerHTML = `
+    <span>🖥️ ${escapeHtml(sharer.name)}${sharer.id === socket.id ? ' (You)' : ''} is sharing their screen</span>
+    <div class="banner-actions">
+      <button type="button" id="toggleShareFullscreenBtn" class="btn-secondary sm" style="padding:4px 10px;font-size:0.74rem;">⛶ Fullscreen</button>
+    </div>
+  `;
+  els.videoStage.prepend(banner);
+
+  const fsBtn = document.getElementById('toggleShareFullscreenBtn');
+  if (fsBtn) {
+    fsBtn.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        if (sharerTile.requestFullscreen) sharerTile.requestFullscreen().catch(() => {});
+      } else {
+        if (document.exitFullscreen) document.exitFullscreen().catch(() => {});
+      }
+    });
+  }
 }
 
 function createOrGetVideoTile(participant, isLocal = false) {
@@ -526,6 +575,7 @@ function updateTileState(participant) {
       ${participant.isHost ? '<span class="host-tag">HOST</span>' : ''}
     `;
   }
+  syncScreenShareSpotlight();
 }
 
 function updateLocalTileState() {
