@@ -32,7 +32,9 @@ const state = {
   meetingStartTime: null,
   timerInterval: null,
   mediaRecorder: null,
-  recordedChunks: []
+  recordedChunks: [],
+  livekitRoom: null,
+  usingLiveKit: false
 };
 
 const ICE_CONFIG = {
@@ -285,6 +287,9 @@ function toggleMic() {
   if (state.localStream) {
     state.localStream.getAudioTracks().forEach((t) => { t.enabled = state.micOn; });
   }
+  if (state.usingLiveKit && state.livekitRoom) {
+    state.livekitRoom.localParticipant.setMicrophoneEnabled(state.micOn).catch(() => {});
+  }
   syncMediaButtons();
   updateLocalTileState();
   if (state.roomId) {
@@ -296,6 +301,9 @@ function toggleCam() {
   state.camOn = !state.camOn;
   if (state.localStream) {
     state.localStream.getVideoTracks().forEach((t) => { t.enabled = state.camOn; });
+  }
+  if (state.usingLiveKit && state.livekitRoom) {
+    state.livekitRoom.localParticipant.setCameraEnabled(state.camOn).catch(() => {});
   }
   syncMediaButtons();
   updateLocalTileState();
@@ -435,6 +443,12 @@ function leaveMeeting() {
 
   socket.emit('leave-room');
   clearInterval(state.timerInterval);
+
+  if (state.livekitRoom) {
+    try { state.livekitRoom.disconnect(); } catch {}
+    state.livekitRoom = null;
+  }
+  state.usingLiveKit = false;
 
   state.peers.forEach((pc) => pc.close());
   state.peers.clear();
@@ -745,11 +759,18 @@ async function toggleScreenShare() {
     const screenTrack = screenStream.getVideoTracks()[0];
     screenTrack.onended = () => stopScreenShare();
 
-    // Replace outgoing video track for all peers
+    // Replace outgoing video track for all P2P peers
     state.peers.forEach((pc) => {
       const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
       if (sender) sender.replaceTrack(screenTrack).catch(() => {});
     });
+
+    // Also publish screen share track via LiveKit SFU if active
+    if (state.usingLiveKit && state.livekitRoom && window.LivekitClient) {
+      state.livekitRoom.localParticipant
+        .publishTrack(screenTrack, { source: window.LivekitClient.Track.Source.ScreenShare })
+        .catch(() => {});
+    }
 
     // Show screen locally
     const localTile = document.getElementById(`tile-${socket.id}`);
@@ -1151,7 +1172,112 @@ socket.on('join-error', ({ message }) => {
   showLobbyError(message);
 });
 
-socket.on('room-joined', ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, participants, chat, attendance }) => {
+async function connectLiveKitSFU(roomId, self) {
+  if (!window.LivekitClient || !window.LivekitClient.Room) return false;
+  try {
+    const res = await fetch('/api/livekit-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomId,
+        identity: self.id,
+        name: self.name,
+        isHost: self.isHost
+      })
+    });
+    if (!res.ok) return false;
+    const { url, token } = await res.json();
+    if (!url || !token) return false;
+
+    const LK = window.LivekitClient;
+    const lkRoom = new LK.Room({
+      adaptiveStream: true,
+      dynacast: true
+    });
+
+    function attachRemoteTrack(track, participant) {
+      const peerId = participant.identity;
+      const peerInfo = state.participants.get(peerId) || {
+        id: peerId,
+        name: participant.name || 'Participant',
+        isHost: false,
+        micOn: true,
+        camOn: true,
+        handRaised: false,
+        isSharingScreen: false
+      };
+      const tile = createOrGetVideoTile(peerInfo, false);
+
+      if (track.kind === 'video') {
+        const video = tile.querySelector('video');
+        if (video) {
+          track.attach(video);
+          video.play().catch(() => {});
+          if (track.source === LK.Track.Source.ScreenShare) {
+            video.classList.add('screen-video');
+            peerInfo.isSharingScreen = true;
+            state.participants.set(peerId, peerInfo);
+            syncScreenShareSpotlight();
+          }
+        }
+        const pill = tile.querySelector('.conn-status-pill');
+        if (pill) {
+          pill.textContent = '🟢 Live (SFU)';
+          pill.className = 'conn-status-pill connected';
+        }
+      } else if (track.kind === 'audio') {
+        let audioEl = document.getElementById(`audio-${peerId}`);
+        if (!audioEl) {
+          audioEl = document.createElement('audio');
+          audioEl.id = `audio-${peerId}`;
+          audioEl.autoplay = true;
+          audioEl.playsInline = true;
+          audioEl.style.display = 'none';
+          document.body.appendChild(audioEl);
+        }
+        track.attach(audioEl);
+        audioEl.muted = false;
+        audioEl.volume = 1.0;
+        audioEl.play().catch(() => {
+          showToast('Tap anywhere on the screen to unmute audio.');
+        });
+      }
+    }
+
+    lkRoom.on(LK.RoomEvent.TrackSubscribed, (track, publication, participant) => {
+      attachRemoteTrack(track, participant);
+    });
+
+    lkRoom.on(LK.RoomEvent.TrackUnsubscribed, (track, publication, participant) => {
+      const peerId = participant.identity;
+      try { track.detach(); } catch {}
+      if (track.source === LK.Track.Source.ScreenShare) {
+        const info = state.participants.get(peerId);
+        if (info) {
+          info.isSharingScreen = false;
+          syncScreenShareSpotlight();
+        }
+      }
+    });
+
+    await lkRoom.connect(url, token);
+    state.livekitRoom = lkRoom;
+    state.usingLiveKit = true;
+
+    // Publish local camera & mic via LiveKit SFU
+    await lkRoom.localParticipant.setMicrophoneEnabled(!!state.micOn).catch(() => {});
+    await lkRoom.localParticipant.setCameraEnabled(!!state.camOn).catch(() => {});
+
+    // Set local tile badge
+    showToast('⚡ Connected via LiveKit SFU (High-Capacity Mode)');
+    return true;
+  } catch (err) {
+    console.warn('LiveKit connect failed, falling back to P2P:', err);
+    return false;
+  }
+}
+
+socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, participants, chat, attendance }) => {
   state.roomId = roomId;
   state.isHost = self.isHost;
   state.locked = locked;
@@ -1185,10 +1311,9 @@ socket.on('room-joined', ({ roomId, self, locked, waitingRoomEnabled, waitingRoo
     localVideo.srcObject = state.localStream;
   }
 
-  // Create tiles & initiate WebRTC to existing participants
+  // Create tiles for existing participants
   participants.forEach((p) => {
     createOrGetVideoTile(p, false);
-    createPeerConnection(p.id, true);
   });
 
   // Render chat history
@@ -1198,6 +1323,14 @@ socket.on('room-joined', ({ roomId, self, locked, waitingRoomEnabled, waitingRoo
   renderAttendance();
   renderParticipants();
   startMeetingTimer();
+
+  // Prefer LiveKit SFU when configured on server; fallback to P2P WebRTC otherwise
+  const connectedSFU = await connectLiveKitSFU(roomId, self);
+  if (!connectedSFU) {
+    participants.forEach((p) => {
+      createPeerConnection(p.id, true);
+    });
+  }
 
   showToast(`Joined Meeting ${roomId}! Auto snapshot & attendance saved.`);
 });
@@ -1259,6 +1392,7 @@ async function flushPendingCandidates(peerId, pc) {
 }
 
 socket.on('webrtc-offer', async ({ from, offer }) => {
+  if (state.usingLiveKit) return;
   const pc = await createPeerConnection(from, false);
   try {
     await pc.setRemoteDescription(new RTCSessionDescription(offer));
@@ -1272,6 +1406,7 @@ socket.on('webrtc-offer', async ({ from, offer }) => {
 });
 
 socket.on('webrtc-answer', async ({ from, answer }) => {
+  if (state.usingLiveKit) return;
   const pc = state.peers.get(from);
   if (!pc) return;
   try {
@@ -1283,7 +1418,7 @@ socket.on('webrtc-answer', async ({ from, answer }) => {
 });
 
 socket.on('webrtc-ice-candidate', async ({ from, candidate }) => {
-  if (!candidate) return;
+  if (state.usingLiveKit || !candidate) return;
   const pc = state.peers.get(from);
   if (!pc || !pc.remoteDescription || !pc.remoteDescription.type) {
     if (!pendingCandidates.has(from)) pendingCandidates.set(from, []);

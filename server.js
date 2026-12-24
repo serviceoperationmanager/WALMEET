@@ -4,6 +4,7 @@ const { Server } = require('socket.io');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const app = express();
 const server = http.createServer(app);
@@ -41,6 +42,80 @@ function saveSchedules() {
     console.warn('Could not save schedules:', err.message);
   }
 }
+
+// Optional LiveKit SFU token endpoint (zero extra dependencies, uses built-in crypto HS256 JWT)
+function base64Url(input) {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function createLiveKitToken({ apiKey, apiSecret, identity, name, roomName, isHost }) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64Url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = base64Url(JSON.stringify({
+    iss: apiKey,
+    sub: identity,
+    name,
+    nbf: now - 10,
+    exp: now + 6 * 3600,
+    video: {
+      room: roomName,
+      roomJoin: true,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: true,
+      roomAdmin: !!isHost
+    }
+  }));
+  const sig = crypto
+    .createHmac('sha256', apiSecret)
+    .update(`${header}.${payload}`)
+    .digest('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+  return `${header}.${payload}.${sig}`;
+}
+
+app.get('/api/livekit-config', (req, res) => {
+  const enabled = !!(
+    process.env.LIVEKIT_URL &&
+    process.env.LIVEKIT_API_KEY &&
+    process.env.LIVEKIT_API_SECRET
+  );
+  res.json({
+    enabled,
+    url: enabled ? process.env.LIVEKIT_URL : null
+  });
+});
+
+app.post('/api/livekit-token', (req, res) => {
+  const url = process.env.LIVEKIT_URL;
+  const apiKey = process.env.LIVEKIT_API_KEY;
+  const apiSecret = process.env.LIVEKIT_API_SECRET;
+  if (!url || !apiKey || !apiSecret) {
+    return res.status(503).json({ error: 'LiveKit environment variables are not configured.' });
+  }
+  const { roomId, identity, name, isHost } = req.body || {};
+  const cleanRoom = String(roomId || '').trim().toUpperCase();
+  const cleanId = String(identity || `user-${Date.now()}`).trim().slice(0, 80);
+  const cleanName = String(name || 'Participant').trim().slice(0, 60);
+  if (!cleanRoom) {
+    return res.status(400).json({ error: 'roomId is required.' });
+  }
+  const token = createLiveKitToken({
+    apiKey,
+    apiSecret,
+    identity: cleanId,
+    name: cleanName,
+    roomName: cleanRoom,
+    isHost: !!isHost
+  });
+  res.json({ url, token });
+});
 
 // REST API: Scheduled Meetings
 app.get('/api/schedules', (req, res) => {
