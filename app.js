@@ -15,7 +15,9 @@ const state = {
   waitingRoom: [],
   allowParticipantRecord: false,
   allowParticipantDownload: false,
+  allowParticipantShare: false,
   downloadApprovedForMe: false,
+  shareApprovedForMe: false,
   micOn: true,
   camOn: true,
   handRaised: false,
@@ -427,7 +429,7 @@ function joinMeeting() {
   });
 }
 
-state.meetingDurationMinutes = 60;
+state.meetingDurationMinutes = 0; // 0 = Unlimited
 
 function formatTimerSec(sec) {
   const abs = Math.max(0, Math.floor(Math.abs(sec)));
@@ -441,9 +443,12 @@ function formatTimerSec(sec) {
 function getScheduledDurationForRoom(roomId) {
   if (typeof schedulesData !== 'undefined' && Array.isArray(schedulesData)) {
     const match = schedulesData.find((s) => String(s.roomId || '').toUpperCase() === String(roomId || '').toUpperCase());
-    if (match && Number(match.durationMinutes) > 0) return Number(match.durationMinutes);
+    if (match) {
+      const dm = Number(match.durationMinutes);
+      return Number.isFinite(dm) ? dm : 0;
+    }
   }
-  return 60;
+  return 0;
 }
 
 function startMeetingTimer() {
@@ -454,13 +459,16 @@ function startMeetingTimer() {
   const remEl = $('meetingRemainingTimer');
   const tick = () => {
     const elapsed = Math.floor((Date.now() - state.meetingStartTime) / 1000);
-    const totalSec = (state.meetingDurationMinutes || 60) * 60;
-    const remaining = totalSec - elapsed;
-
     els.meetingTimer.textContent = `⏱ ${formatTimerSec(elapsed)}`;
 
     if (remEl) {
       remEl.classList.remove('warn', 'danger');
+      if (!state.meetingDurationMinutes || state.meetingDurationMinutes <= 0) {
+        remEl.textContent = '∞ Unlimited';
+        return;
+      }
+      const totalSec = state.meetingDurationMinutes * 60;
+      const remaining = totalSec - elapsed;
       if (remaining > 0) {
         remEl.textContent = `⏳ ${formatTimerSec(remaining)} left`;
         if (remaining <= 60) remEl.classList.add('danger');
@@ -478,11 +486,12 @@ function startMeetingTimer() {
 const remTimerEl = $('meetingRemainingTimer');
 if (remTimerEl) {
   remTimerEl.addEventListener('click', () => {
-    const val = window.prompt('Set meeting duration in minutes (e.g. 30, 45, 60, 90):', String(state.meetingDurationMinutes || 60));
+    const val = window.prompt('Set meeting duration in minutes (0 = Unlimited):', String(state.meetingDurationMinutes || 0));
+    if (val === null) return;
     const num = Number(val);
-    if (Number.isFinite(num) && num >= 1 && num <= 1440) {
+    if (Number.isFinite(num) && num >= 0 && num <= 1440) {
       state.meetingDurationMinutes = Math.round(num);
-      showToast(`Meeting duration set to ${state.meetingDurationMinutes} minutes.`);
+      showToast(state.meetingDurationMinutes === 0 ? 'Meeting time set to ∞ Unlimited.' : `Meeting duration set to ${state.meetingDurationMinutes} minutes.`);
     }
   });
 }
@@ -807,6 +816,14 @@ document.addEventListener('click', () => {
 async function toggleScreenShare() {
   if (state.isSharingScreen) {
     stopScreenShare();
+    return;
+  }
+
+  if (!state.isHost && !state.allowParticipantShare && !state.shareApprovedForMe) {
+    if (confirm('Only the Host can share screen directly.\nSend a screen share permission request to the Host?')) {
+      socket.emit('request-share-perm');
+      showToast('Screen share permission request sent to the Host...');
+    }
     return;
   }
 
@@ -1364,7 +1381,7 @@ async function connectLiveKitSFU(roomId, self) {
   }
 }
 
-socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, allowParticipantDownload, participants, chat, attendance }) => {
+socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, waitingRoom, allowParticipantRecord, allowParticipantDownload, allowParticipantShare, participants, chat, attendance }) => {
   state.roomId = roomId;
   state.isHost = self.isHost;
   state.locked = locked;
@@ -1372,7 +1389,9 @@ socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, wait
   state.waitingRoom = Array.isArray(waitingRoom) ? waitingRoom : [];
   state.allowParticipantRecord = !!allowParticipantRecord;
   state.allowParticipantDownload = !!allowParticipantDownload;
+  state.allowParticipantShare = !!allowParticipantShare;
   state.downloadApprovedForMe = false;
+  state.shareApprovedForMe = false;
   const wrOverlay = $('waitingRoomOverlay');
   if (wrOverlay) wrOverlay.classList.add('hidden');
   state.participants.clear();
@@ -1615,6 +1634,31 @@ socket.on('download-perm-response', ({ allowed }) => {
   } else {
     pendingDownloadType = null;
     showToast('❌ The Host declined your download request.');
+  }
+});
+
+socket.on('share-perm-updated', ({ allowParticipantShare }) => {
+  state.allowParticipantShare = !!allowParticipantShare;
+  const chk = $('allowParticipantShareCheckbox');
+  if (chk) chk.checked = !!allowParticipantShare;
+  showToast(allowParticipantShare
+    ? 'Host allowed everyone to share screen.'
+    : 'Only the Host (or approved users) can share screen now.');
+});
+
+socket.on('share-perm-requested', ({ requesterId, requesterName }) => {
+  playJoinBeep();
+  const allowed = confirm(`${requesterName} is requesting permission to share their screen.\n\nAllow screen sharing?`);
+  socket.emit('host-respond-share-perm', { targetId: requesterId, allowed });
+});
+
+socket.on('share-perm-response', ({ allowed }) => {
+  if (allowed) {
+    state.shareApprovedForMe = true;
+    showToast('✅ Host approved your screen share! Click Share to start.');
+    toggleScreenShare();
+  } else {
+    showToast('❌ The Host declined your screen share request.');
   }
 });
 
@@ -1907,7 +1951,7 @@ function getDefaultScheduleDateTime() {
 function openScheduleModal() {
   schEls.title.value = '';
   schEls.dateTime.value = getDefaultScheduleDateTime();
-  schEls.duration.value = '60';
+  schEls.duration.value = '0';
   schEls.roomId.value = generateRoomId();
   schEls.hostName.value = els.userNameInput.value.trim() || localStorage.getItem('walmeet_name') || '';
   schEls.agenda.value = '';
@@ -1965,7 +2009,7 @@ function renderSchedules() {
           <span class="sch-badge ${isPast ? 'past' : ''}">${badgeText}</span>
         </div>
         <div class="sch-meta">
-          🕒 ${escapeHtml(dtText)} (${escapeHtml(sch.durationMinutes)} min)<br/>
+          🕒 ${escapeHtml(dtText)} (${Number(sch.durationMinutes) === 0 ? '∞ Unlimited' : `${escapeHtml(sch.durationMinutes)} min`})<br/>
           🔑 Meeting ID: <strong class="mono">${escapeHtml(sch.roomId)}</strong><br/>
           👤 Host: ${escapeHtml(sch.hostName || 'Host')}
         </div>
@@ -2063,7 +2107,7 @@ if (schEls.form) {
     const payload = {
       title: schEls.title.value.trim(),
       dateTime: schEls.dateTime.value,
-      durationMinutes: Number(schEls.duration.value) || 60,
+      durationMinutes: Number(schEls.duration.value) === 0 ? 0 : (Number(schEls.duration.value) || 60),
       roomId: (schEls.roomId.value.trim() || generateRoomId()).toUpperCase(),
       hostName: schEls.hostName.value.trim() || 'Host',
       agenda: schEls.agenda.value.trim()
@@ -2746,6 +2790,15 @@ if (dlPermChk) {
   dlPermChk.addEventListener('change', () => {
     if (state.isHost && state.roomId) {
       socket.emit('host-toggle-download-perm');
+    }
+  });
+}
+
+const sharePermChk = $('allowParticipantShareCheckbox');
+if (sharePermChk) {
+  sharePermChk.addEventListener('change', () => {
+    if (state.isHost && state.roomId) {
+      socket.emit('host-toggle-share-perm');
     }
   });
 }

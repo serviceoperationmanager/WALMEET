@@ -419,6 +419,10 @@
           <span>Allow participants to record (when unchecked, <strong>Host only</strong> can record)</span>
         </label>
         <label class="checkbox-label">
+          <input id="allowParticipantShareCheckbox" type="checkbox" />
+          <span>Allow participants to share screen (when unchecked, <strong>Host only</strong> or permission required)</span>
+        </label>
+        <label class="checkbox-label">
           <input id="allowParticipantDownloadCheckbox" type="checkbox" />
           <span>Allow participants to download PDF/Excel Attendance (when unchecked, <strong>Host only</strong>)</span>
         </label>
@@ -503,12 +507,16 @@
           <div class="form-group">
             <label for="schDuration">Duration</label>
             <select id="schDuration">
+              <option value="0" selected>∞ Unlimited</option>
               <option value="30">30 Minutes</option>
               <option value="45">45 Minutes</option>
-              <option value="60" selected>1 Hour</option>
+              <option value="60">1 Hour</option>
               <option value="90">1 Hour 30 Minutes</option>
               <option value="120">2 Hours</option>
               <option value="180">3 Hours</option>
+              <option value="360">6 Hours</option>
+              <option value="720">12 Hours</option>
+              <option value="1440">24 Hours</option>
             </select>
           </div>
         </div>

@@ -134,7 +134,7 @@ app.post('/api/schedules', (req, res) => {
     id: `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: cleanTitle,
     dateTime: String(dateTime),
-    durationMinutes: Number(durationMinutes) || 60,
+    durationMinutes: Number(durationMinutes) === 0 ? 0 : (Number(durationMinutes) || 60),
     roomId: cleanRoomId,
     hostName: String(hostName || 'Host').trim().slice(0, 60),
     agenda: String(agenda || '').trim().slice(0, 500),
@@ -165,6 +165,7 @@ function getOrCreateRoom(roomId) {
       waitingRoomEnabled: false,
       allowParticipantRecord: false,
       allowParticipantDownload: false,
+      allowParticipantShare: false,
       createdAt: new Date().toISOString(),
       participants: new Map(), // socketId -> info
       waitingRoom: new Map(), // socketId -> pending participant info
@@ -380,6 +381,7 @@ io.on('connection', (socket) => {
       waitingRoom: assignedHost ? Array.from(room.waitingRoom.values()) : [],
       allowParticipantRecord: !!room.allowParticipantRecord,
       allowParticipantDownload: !!room.allowParticipantDownload,
+      allowParticipantShare: !!room.allowParticipantShare,
       participants: Array.from(room.participants.values()).filter((p) => p.id !== targetSocket.id),
       chat: room.chat.slice(-100),
       attendance: sanitizeAttendanceList(room)
@@ -642,6 +644,35 @@ io.on('connection', (socket) => {
     const room = rooms.get(currentRoomId);
     if (!room || room.hostId !== socket.id) return;
     io.to(targetId).emit('download-perm-response', { allowed: !!allowed });
+  });
+
+  socket.on('host-toggle-share-perm', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+    room.allowParticipantShare = !room.allowParticipantShare;
+    io.to(currentRoomId).emit('share-perm-updated', {
+      allowParticipantShare: room.allowParticipantShare
+    });
+  });
+
+  socket.on('request-share-perm', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || !room.hostId) return;
+    const p = room.participants.get(socket.id);
+    if (!p) return;
+    io.to(room.hostId).emit('share-perm-requested', {
+      requesterId: socket.id,
+      requesterName: p.name
+    });
+  });
+
+  socket.on('host-respond-share-perm', ({ targetId, allowed }) => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+    io.to(targetId).emit('share-perm-response', { allowed: !!allowed });
   });
 
   socket.on('host-mute-user', ({ targetId }) => {
