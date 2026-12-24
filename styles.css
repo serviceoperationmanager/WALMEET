@@ -872,11 +872,29 @@ textarea:focus {
 }
 
 .timer-pill {
-  font-size: 0.82rem;
-  color: var(--text-muted);
+  font-size: 0.8rem;
+  color: #cbd5e1;
   background: var(--bg-card);
+  border: 1px solid var(--border);
   padding: 5px 10px;
   border-radius: 8px;
+  white-space: nowrap;
+}
+
+.timer-pill.remaining {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.timer-pill.remaining.warn {
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+.timer-pill.remaining.danger {
+  color: #fca5a5;
+  border-color: rgba(239, 68, 68, 0.65);
+  background: rgba(239, 68, 68, 0.14);
 }
 
 .rec-badge {
@@ -1043,18 +1061,7 @@ textarea:focus {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
 }
 
-/* Soft Background Blur Toggle */
-body.bg-blur-on #previewVideo,
-body.bg-blur-on .video-tile.local video:not(.screen-video) {
-  filter: brightness(1.12) contrast(1.05) blur(8px) !important;
-  transform: scale(1.08) scaleX(-1);
-}
-
-body.bg-blur-on.no-mirror #previewVideo,
-body.bg-blur-on.no-mirror .video-tile.local video:not(.screen-video) {
-  transform: scale(1.08) !important;
-}
-
+/* Real AI Background Blur & Virtual Background are rendered onto the video track itself! */
 .topbar-btn.blur-active,
 #previewBlurBtn.blur-active {
   background: rgba(56, 189, 248, 0.28);

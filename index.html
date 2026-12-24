@@ -154,7 +154,8 @@
           <span id="activeRoomIdDisplay" class="mono">MTG-0000</span>
           <button id="copyInviteBtn" class="tiny-btn" title="Copy meeting invite link">Copy Link</button>
         </div>
-        <span id="meetingTimer" class="timer-pill mono">00:00</span>
+        <span id="meetingTimer" class="timer-pill mono" title="Elapsed Meeting Time">⏱ 00:00</span>
+        <span id="meetingRemainingTimer" class="timer-pill remaining mono" title="Remaining Meeting Time (click to change duration)" style="cursor:pointer;">⏳ 60:00 left</span>
         <span id="recordingBadge" class="rec-badge hidden">● REC</span>
         <span id="lockBadge" class="lock-badge hidden">🔒 Locked</span>
       </div>
@@ -393,10 +394,23 @@
           <input id="mirrorVideoCheckbox" type="checkbox" checked />
           <span>Mirror my video preview</span>
         </label>
-        <label class="checkbox-label">
-          <input id="blurBgCheckbox" type="checkbox" />
-          <span>🌫 Blur my video background (soft focus)</span>
-        </label>
+        <div class="form-group" style="margin:4px 0 0;">
+          <label for="bgEffectSelect">🌫 Virtual Background (Sent to Everyone)</label>
+          <div class="input-with-btn" style="flex-wrap:wrap;">
+            <select id="bgEffectSelect" style="flex:1;min-width:140px;">
+              <option value="none">None (Normal Camera)</option>
+              <option value="blur">Blur Background (AI)</option>
+              <option value="preset-office">Preset: Modern Blue Studio</option>
+              <option value="preset-dark">Preset: Executive Dark</option>
+              <option value="custom">Custom Uploaded Image</option>
+            </select>
+            <label for="bgImageInput" class="btn-secondary sm" style="cursor:pointer;display:inline-flex;align-items:center;">
+              🖼 Upload BG
+            </label>
+            <input id="bgImageInput" type="file" accept="image/*" class="hidden" />
+          </div>
+          <div id="bgPreviewHint" style="font-size:0.72rem;color:#94a3b8;margin-top:4px;">Uses AI segmentation to keep your face sharp while blurring or replacing the background.</div>
+        </div>
       </div>
 
       <div id="settingsHostSection" class="form-row-check" style="padding:10px;background:rgba(37,99,235,0.12);border-radius:10px;border:1px solid rgba(59,130,246,0.3);display:flex;flex-direction:column;gap:8px;">
@@ -552,6 +566,7 @@
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/selfie_segmentation.js" crossorigin="anonymous"></script>
   <script src="/app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {

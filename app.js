@@ -427,17 +427,64 @@ function joinMeeting() {
   });
 }
 
+state.meetingDurationMinutes = 60;
+
+function formatTimerSec(sec) {
+  const abs = Math.max(0, Math.floor(Math.abs(sec)));
+  const h = Math.floor(abs / 3600);
+  const m = Math.floor((abs % 3600) / 60);
+  const s = abs % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function getScheduledDurationForRoom(roomId) {
+  if (typeof schedulesData !== 'undefined' && Array.isArray(schedulesData)) {
+    const match = schedulesData.find((s) => String(s.roomId || '').toUpperCase() === String(roomId || '').toUpperCase());
+    if (match && Number(match.durationMinutes) > 0) return Number(match.durationMinutes);
+  }
+  return 60;
+}
+
 function startMeetingTimer() {
   state.meetingStartTime = Date.now();
+  state.meetingDurationMinutes = getScheduledDurationForRoom(state.roomId);
   clearInterval(state.timerInterval);
-  state.timerInterval = setInterval(() => {
+
+  const remEl = $('meetingRemainingTimer');
+  const tick = () => {
     const elapsed = Math.floor((Date.now() - state.meetingStartTime) / 1000);
-    const h = Math.floor(elapsed / 3600);
-    const m = Math.floor((elapsed % 3600) / 60);
-    const s = elapsed % 60;
-    const pad = (n) => String(n).padStart(2, '0');
-    els.meetingTimer.textContent = h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-  }, 1000);
+    const totalSec = (state.meetingDurationMinutes || 60) * 60;
+    const remaining = totalSec - elapsed;
+
+    els.meetingTimer.textContent = `⏱ ${formatTimerSec(elapsed)}`;
+
+    if (remEl) {
+      remEl.classList.remove('warn', 'danger');
+      if (remaining > 0) {
+        remEl.textContent = `⏳ ${formatTimerSec(remaining)} left`;
+        if (remaining <= 60) remEl.classList.add('danger');
+        else if (remaining <= 300) remEl.classList.add('warn');
+      } else {
+        remEl.textContent = `⚠ Overtime +${formatTimerSec(Math.abs(remaining))}`;
+        remEl.classList.add('danger');
+      }
+    }
+  };
+  tick();
+  state.timerInterval = setInterval(tick, 1000);
+}
+
+const remTimerEl = $('meetingRemainingTimer');
+if (remTimerEl) {
+  remTimerEl.addEventListener('click', () => {
+    const val = window.prompt('Set meeting duration in minutes (e.g. 30, 45, 60, 90):', String(state.meetingDurationMinutes || 60));
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 1 && num <= 1440) {
+      state.meetingDurationMinutes = Math.round(num);
+      showToast(`Meeting duration set to ${state.meetingDurationMinutes} minutes.`);
+    }
+  });
 }
 
 function leaveMeeting() {
@@ -2443,35 +2490,253 @@ function playJoinBeep() {
   } catch {}
 }
 
-let bgBlurEnabled = localStorage.getItem('walmeet_bg_blur') === '1';
+// ========== REAL AI BACKGROUND BLUR & VIRTUAL BACKGROUND IMAGE (SENT TO EVERYONE) ==========
+let bgMode = localStorage.getItem('walmeet_bg_mode') || 'none'; // 'none' | 'blur' | 'preset-office' | 'preset-dark' | 'custom'
+let customBgDataUrl = localStorage.getItem('walmeet_bg_image') || '';
+let customBgImg = null;
+let segInstance = null;
+let segSourceVideo = null;
+let segCanvas = null;
+let segCtx = null;
+let segRafId = null;
+let segRunning = false;
+let segProcessedStream = null;
+let rawCameraTrack = null;
 
-function applyBgBlur() {
-  document.body.classList.toggle('bg-blur-on', bgBlurEnabled);
+if (customBgDataUrl) {
+  const img = new Image();
+  img.onload = () => { customBgImg = img; };
+  img.src = customBgDataUrl;
+}
+
+function updateBgButtonsUI() {
+  const active = bgMode !== 'none';
   const b1 = $('previewBlurBtn');
   const b2 = $('toggleBlurMeetingBtn');
-  const chk = $('blurBgCheckbox');
-  if (b1) b1.classList.toggle('blur-active', bgBlurEnabled);
-  if (b2) b2.classList.toggle('blur-active', bgBlurEnabled);
-  if (chk) chk.checked = bgBlurEnabled;
+  const sel = $('bgEffectSelect');
+  if (b1) b1.classList.toggle('blur-active', active);
+  if (b2) b2.classList.toggle('blur-active', active);
+  if (sel) sel.value = bgMode;
+}
+
+async function replaceOutgoingVideoTrack(newTrack) {
+  if (!newTrack) return;
+
+  // Update preview & local tile video
+  if (els.lobbyView && !els.lobbyView.classList.contains('hidden')) {
+    const pStream = new MediaStream([newTrack]);
+    els.previewVideo.srcObject = pStream;
+  }
+  const localTile = document.getElementById(`tile-${socket.id}`);
+  if (localTile && !state.isSharingScreen) {
+    const v = localTile.querySelector('video');
+    if (v) v.srcObject = new MediaStream([newTrack]);
+  }
+
+  // Replace on P2P WebRTC peers
+  state.peers.forEach((pc) => {
+    const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+    if (sender) sender.replaceTrack(newTrack).catch(() => {});
+  });
+
+  // Replace on LiveKit SFU so everyone sees the blurred / custom background!
+  if (state.usingLiveKit && state.livekitRoom && window.LivekitClient) {
+    try {
+      const lp = state.livekitRoom.localParticipant;
+      const LK = window.LivekitClient;
+      const camPub = lp.getTrackPublication(LK.Track.Source.Camera);
+      if (camPub && camPub.track && typeof camPub.track.replaceTrack === 'function') {
+        await camPub.track.replaceTrack(newTrack);
+      } else {
+        if (camPub && camPub.track) {
+          await lp.unpublishTrack(camPub.track, false);
+        }
+        await lp.publishTrack(newTrack, { source: LK.Track.Source.Camera });
+      }
+    } catch (err) {
+      console.warn('LiveKit BG track replace error:', err);
+    }
+  }
+}
+
+function drawVirtualBackground(ctx, w, h) {
+  if (bgMode === 'custom' && customBgImg) {
+    ctx.drawImage(customBgImg, 0, 0, w, h);
+    return;
+  }
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  if (bgMode === 'preset-dark') {
+    grad.addColorStop(0, '#0f172a');
+    grad.addColorStop(1, '#1e293b');
+  } else {
+    grad.addColorStop(0, '#1d4ed8');
+    grad.addColorStop(0.5, '#0284c7');
+    grad.addColorStop(1, '#0f172a');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+}
+
+async function stopBgSegmentation(restoreRaw = true) {
+  segRunning = false;
+  if (segRafId) {
+    cancelAnimationFrame(segRafId);
+    segRafId = null;
+  }
+  if (segSourceVideo) {
+    try { segSourceVideo.pause(); } catch {}
+    segSourceVideo.srcObject = null;
+  }
+  if (segProcessedStream) {
+    segProcessedStream.getTracks().forEach((t) => t.stop());
+    segProcessedStream = null;
+  }
+  if (restoreRaw && rawCameraTrack && rawCameraTrack.readyState === 'live') {
+    await replaceOutgoingVideoTrack(rawCameraTrack);
+  }
+}
+
+async function startBgSegmentation() {
+  if (bgMode === 'none') {
+    await stopBgSegmentation(true);
+    return;
+  }
+
+  if (!window.SelfieSegmentation) {
+    showToast('AI Background engine is still loading. Please try again in a second.');
+    return;
+  }
+
+  const camTrack = rawCameraTrack || (state.localStream && state.localStream.getVideoTracks()[0]);
+  if (!camTrack) {
+    showToast('Turn on your camera to use Background Blur / Image.');
+    return;
+  }
+  rawCameraTrack = camTrack;
+
+  await stopBgSegmentation(false);
+
+  if (!segCanvas) {
+    segCanvas = document.createElement('canvas');
+    segCanvas.width = 640;
+    segCanvas.height = 480;
+    segCtx = segCanvas.getContext('2d');
+  }
+
+  if (!segSourceVideo) {
+    segSourceVideo = document.createElement('video');
+    segSourceVideo.muted = true;
+    segSourceVideo.playsInline = true;
+  }
+  segSourceVideo.srcObject = new MediaStream([camTrack]);
+  await segSourceVideo.play().catch(() => {});
+
+  if (!segInstance) {
+    segInstance = new window.SelfieSegmentation({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation/${file}`
+    });
+    segInstance.setOptions({ modelSelection: 1 });
+    segInstance.onResults((results) => {
+      if (!segRunning || !segCtx || !results.image) return;
+      const w = segCanvas.width;
+      const h = segCanvas.height;
+
+      segCtx.save();
+      segCtx.clearRect(0, 0, w, h);
+
+      // 1) Draw person mask
+      segCtx.drawImage(results.segmentationMask, 0, 0, w, h);
+
+      // 2) Keep ONLY the sharp person inside the mask
+      segCtx.globalCompositeOperation = 'source-in';
+      segCtx.drawImage(results.image, 0, 0, w, h);
+
+      // 3) Draw blurred or virtual background BEHIND the sharp person
+      segCtx.globalCompositeOperation = 'destination-over';
+      if (bgMode === 'blur') {
+        segCtx.filter = 'blur(12px)';
+        segCtx.drawImage(results.image, 0, 0, w, h);
+        segCtx.filter = 'none';
+      } else {
+        drawVirtualBackground(segCtx, w, h);
+      }
+
+      segCtx.restore();
+    });
+  }
+
+  segRunning = true;
+  segProcessedStream = segCanvas.captureStream(24);
+  const processedTrack = segProcessedStream.getVideoTracks()[0];
+  await replaceOutgoingVideoTrack(processedTrack);
+
+  let busy = false;
+  const processFrame = async () => {
+    if (!segRunning) return;
+    if (!busy && segSourceVideo && segSourceVideo.readyState >= 2) {
+      busy = true;
+      try {
+        await segInstance.send({ image: segSourceVideo });
+      } catch {}
+      busy = false;
+    }
+    segRafId = requestAnimationFrame(processFrame);
+  };
+  processFrame();
+}
+
+async function setBgMode(newMode) {
+  bgMode = newMode;
+  localStorage.setItem('walmeet_bg_mode', bgMode);
+  updateBgButtonsUI();
+  if (bgMode === 'none') {
+    await stopBgSegmentation(true);
+    showToast('Background effect turned off.');
+  } else {
+    await startBgSegmentation();
+    showToast(bgMode === 'blur'
+      ? '🌫 AI Background Blur enabled (visible to everyone!).'
+      : '🖼 Virtual Background applied (visible to everyone!).');
+  }
 }
 
 function toggleBgBlur() {
-  bgBlurEnabled = !bgBlurEnabled;
-  localStorage.setItem('walmeet_bg_blur', bgBlurEnabled ? '1' : '0');
-  applyBgBlur();
-  showToast(bgBlurEnabled ? '🌫 Background Blur enabled.' : 'Background Blur turned off.');
+  if (bgMode === 'none') setBgMode('blur');
+  else setBgMode('none');
 }
 
 const previewBlurBtn = $('previewBlurBtn');
 const meetingBlurBtn = $('toggleBlurMeetingBtn');
-const blurBgCheckbox = $('blurBgCheckbox');
+const bgEffectSelect = $('bgEffectSelect');
+const bgImageInput = $('bgImageInput');
 if (previewBlurBtn) previewBlurBtn.addEventListener('click', toggleBgBlur);
 if (meetingBlurBtn) meetingBlurBtn.addEventListener('click', toggleBgBlur);
-if (blurBgCheckbox) blurBgCheckbox.addEventListener('change', () => {
-  bgBlurEnabled = !!blurBgCheckbox.checked;
-  localStorage.setItem('walmeet_bg_blur', bgBlurEnabled ? '1' : '0');
-  applyBgBlur();
-});
+if (bgEffectSelect) {
+  bgEffectSelect.addEventListener('change', () => setBgMode(bgEffectSelect.value));
+}
+if (bgImageInput) {
+  bgImageInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = 640;
+        c.height = 480;
+        c.getContext('2d').drawImage(img, 0, 0, 640, 480);
+        customBgDataUrl = c.toDataURL('image/jpeg', 0.82);
+        localStorage.setItem('walmeet_bg_image', customBgDataUrl);
+        customBgImg = new Image();
+        customBgImg.onload = () => setBgMode('custom');
+        customBgImg.src = customBgDataUrl;
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 const openProfileMeetingBtn = $('openProfileMeetingBtn');
 if (openProfileMeetingBtn) openProfileMeetingBtn.addEventListener('click', openProfileModal);
@@ -2486,7 +2751,7 @@ if (dlPermChk) {
 }
 
 // Start app
-applyBgBlur();
+updateBgButtonsUI();
 initLobby();
 loadProfile();
 loadSchedules();
