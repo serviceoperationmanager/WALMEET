@@ -339,7 +339,13 @@ io.on('connection', (socket) => {
     }
 
     const joinTime = new Date().toISOString();
-    const recordId = `${targetSocket.id}-${Date.now()}`;
+
+    // Deduplicate attendance record if same mobile number reconnects to the same room
+    const existingRec = cleanPhone
+      ? room.attendance.find((r) => r.phone === cleanPhone)
+      : null;
+
+    const recordId = existingRec ? existingRec.recordId : `${targetSocket.id}-${Date.now()}`;
 
     const participant = {
       id: targetSocket.id,
@@ -352,25 +358,34 @@ io.on('connection', (socket) => {
       camOn: camOn !== false,
       handRaised: false,
       isSharingScreen: false,
-      joinTime,
-      snapshot: snapshot || null
+      joinTime: existingRec ? existingRec.joinTime : joinTime,
+      snapshot: snapshot || (existingRec ? existingRec.snapshot : null)
     };
 
     room.participants.set(targetSocket.id, participant);
 
-    // Add attendance record
-    const attendanceRecord = {
-      recordId,
-      socketId: targetSocket.id,
-      name: cleanName,
-      phone: cleanPhone,
-      role: assignedHost ? 'Host' : 'Participant',
-      status: 'Present',
-      joinTime,
-      leaveTime: null,
-      snapshot: snapshot || null
-    };
-    room.attendance.push(attendanceRecord);
+    if (existingRec) {
+      existingRec.socketId = targetSocket.id;
+      existingRec.name = cleanName;
+      existingRec.role = assignedHost ? 'Host' : existingRec.role;
+      existingRec.status = 'Present';
+      existingRec.leaveTime = null;
+      if (snapshot && !existingRec.snapshot) {
+        existingRec.snapshot = snapshot;
+      }
+    } else {
+      room.attendance.push({
+        recordId,
+        socketId: targetSocket.id,
+        name: cleanName,
+        phone: cleanPhone,
+        role: assignedHost ? 'Host' : 'Participant',
+        status: 'Present',
+        joinTime,
+        leaveTime: null,
+        snapshot: snapshot || null
+      });
+    }
 
     // Send initial room state to the joining user
     targetSocket.emit('room-joined', {

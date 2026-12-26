@@ -38,7 +38,8 @@ const state = {
   mediaRecorder: null,
   recordedChunks: [],
   livekitRoom: null,
-  usingLiveKit: false
+  usingLiveKit: false,
+  serverHasLiveKit: null
 };
 
 const ICE_CONFIG = {
@@ -1341,8 +1342,24 @@ async function connectLiveKitSFU(roomId, self) {
         audioEl.play().catch(() => {
           showToast('Tap anywhere on the screen to unmute audio.');
         });
+        const pill = tile.querySelector('.conn-status-pill');
+        if (pill) {
+          pill.textContent = '🟢 Live';
+          pill.className = 'conn-status-pill connected';
+        }
       }
     }
+
+    lkRoom.on(LK.RoomEvent.ParticipantConnected, (participant) => {
+      const tile = document.getElementById(`tile-${participant.identity}`);
+      if (tile) {
+        const pill = tile.querySelector('.conn-status-pill');
+        if (pill) {
+          pill.textContent = '🟢 Live';
+          pill.className = 'conn-status-pill connected';
+        }
+      }
+    });
 
     lkRoom.on(LK.RoomEvent.TrackSubscribed, (track, publication, participant) => {
       attachRemoteTrack(track, participant);
@@ -1448,9 +1465,30 @@ socket.on('room-joined', async ({ roomId, self, locked, waitingRoomEnabled, wait
   renderParticipants();
   startMeetingTimer();
 
-  // Prefer LiveKit SFU when configured on server; fallback to P2P WebRTC otherwise
-  const connectedSFU = await connectLiveKitSFU(roomId, self);
-  if (!connectedSFU) {
+  // Check whether server has LiveKit SFU enabled (NEVER fall back to crashing P2P mesh for large meetings!)
+  if (state.serverHasLiveKit === null) {
+    try {
+      const cfgRes = await fetch('/api/livekit-config');
+      const cfg = await cfgRes.json();
+      state.serverHasLiveKit = !!(cfg && cfg.enabled);
+    } catch {
+      state.serverHasLiveKit = false;
+    }
+  }
+
+  if (state.serverHasLiveKit) {
+    // Retry LiveKit SFU up to 3 times if network hiccups
+    let ok = false;
+    for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
+      ok = await connectLiveKitSFU(roomId, self);
+      if (!ok && attempt < 3) {
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    }
+    if (!ok) {
+      showToast('⚠ Network busy connecting to SFU server. Please check internet and rejoin.');
+    }
+  } else {
     participants.forEach((p) => {
       createPeerConnection(p.id, true);
     });
@@ -1517,7 +1555,7 @@ async function flushPendingCandidates(peerId, pc) {
 }
 
 socket.on('webrtc-offer', async ({ from, offer }) => {
-  if (state.usingLiveKit) return;
+  if (state.usingLiveKit || state.serverHasLiveKit) return;
   const pc = await createPeerConnection(from, false);
   try {
     await pc.setRemoteDescription(new RTCSessionDescription(offer));
@@ -1531,7 +1569,7 @@ socket.on('webrtc-offer', async ({ from, offer }) => {
 });
 
 socket.on('webrtc-answer', async ({ from, answer }) => {
-  if (state.usingLiveKit) return;
+  if (state.usingLiveKit || state.serverHasLiveKit) return;
   const pc = state.peers.get(from);
   if (!pc) return;
   try {
@@ -1543,7 +1581,7 @@ socket.on('webrtc-answer', async ({ from, answer }) => {
 });
 
 socket.on('webrtc-ice-candidate', async ({ from, candidate }) => {
-  if (state.usingLiveKit || !candidate) return;
+  if (state.usingLiveKit || state.serverHasLiveKit || !candidate) return;
   const pc = state.peers.get(from);
   if (!pc || !pc.remoteDescription || !pc.remoteDescription.type) {
     if (!pendingCandidates.has(from)) pendingCandidates.set(from, []);
