@@ -537,15 +537,82 @@ function leaveMeeting() {
 }
 
 // ========== VIDEO TILES & GRID ==========
+let currentGalleryPage = 1;
+
+function getPageSize() {
+  return window.innerWidth <= 900 ? 4 : 12;
+}
+
+function applyGalleryPagination() {
+  const tiles = Array.from(els.videoGrid.children);
+  const total = tiles.length;
+  const pageSize = getPageSize();
+  const isSharing = els.videoStage.classList.contains('screen-share-mode');
+
+  let bar = document.getElementById('gridPageBar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'gridPageBar';
+    bar.className = 'grid-page-bar hidden';
+    bar.innerHTML = `
+      <button type="button" id="gridPrevPageBtn" class="grid-page-btn" title="Previous Page">‹</button>
+      <span id="gridPageInfo" class="grid-page-info">1 / 1</span>
+      <button type="button" id="gridNextPageBtn" class="grid-page-btn" title="Next Page">›</button>
+    `;
+    els.videoStage.appendChild(bar);
+    document.getElementById('gridPrevPageBtn').addEventListener('click', () => {
+      if (currentGalleryPage > 1) {
+        currentGalleryPage--;
+        applyGalleryPagination();
+      }
+    });
+    document.getElementById('gridNextPageBtn').addEventListener('click', () => {
+      const totalPages = Math.max(1, Math.ceil(els.videoGrid.children.length / getPageSize()));
+      if (currentGalleryPage < totalPages) {
+        currentGalleryPage++;
+        applyGalleryPagination();
+      }
+    });
+  }
+
+  if (isSharing || total <= pageSize) {
+    currentGalleryPage = 1;
+    tiles.forEach((t) => t.classList.remove('page-hidden'));
+    bar.classList.add('hidden');
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  if (currentGalleryPage > totalPages) currentGalleryPage = totalPages;
+  if (currentGalleryPage < 1) currentGalleryPage = 1;
+
+  const startIdx = (currentGalleryPage - 1) * pageSize;
+  const endIdx = startIdx + pageSize;
+
+  tiles.forEach((tile, idx) => {
+    tile.classList.toggle('page-hidden', idx < startIdx || idx >= endIdx);
+  });
+
+  bar.classList.remove('hidden');
+  document.getElementById('gridPageInfo').textContent = `Page ${currentGalleryPage} / ${totalPages} (${total})`;
+  document.getElementById('gridPrevPageBtn').disabled = currentGalleryPage <= 1;
+  document.getElementById('gridNextPageBtn').disabled = currentGalleryPage >= totalPages;
+}
+
+window.addEventListener('resize', () => {
+  if (state.roomId) applyGalleryPagination();
+});
+
 function updateGridLayoutClass() {
-  const count = els.videoGrid.children.length;
+  const visibleCount = Math.min(els.videoGrid.children.length, getPageSize());
   els.videoGrid.classList.remove('count-1', 'count-2', 'count-3', 'count-4', 'count-many');
-  if (count <= 1) els.videoGrid.classList.add('count-1');
-  else if (count === 2) els.videoGrid.classList.add('count-2');
-  else if (count === 3) els.videoGrid.classList.add('count-3');
-  else if (count === 4) els.videoGrid.classList.add('count-4');
+  if (visibleCount <= 1) els.videoGrid.classList.add('count-1');
+  else if (visibleCount === 2) els.videoGrid.classList.add('count-2');
+  else if (visibleCount === 3) els.videoGrid.classList.add('count-3');
+  else if (visibleCount === 4) els.videoGrid.classList.add('count-4');
   else els.videoGrid.classList.add('count-many');
   syncScreenShareSpotlight();
+  applyGalleryPagination();
 }
 
 function syncScreenShareSpotlight() {
