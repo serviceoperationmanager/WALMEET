@@ -207,6 +207,57 @@ function sanitizeAttendanceList(room) {
   });
 }
 
+// Lightweight attendance broadcast (excludes giant base64 snapshots so 100+ users never stall Socket.IO!)
+function sanitizeAttendanceLite(room) {
+  return room.attendance.map((rec) => {
+    const endTime = rec.leaveTime ? new Date(rec.leaveTime).getTime() : Date.now();
+    const startTime = new Date(rec.joinTime).getTime();
+    return {
+      recordId: rec.recordId,
+      socketId: rec.socketId,
+      name: rec.name,
+      phone: rec.phone || '',
+      role: rec.role,
+      status: rec.status,
+      joinTime: rec.joinTime,
+      leaveTime: rec.leaveTime,
+      hasSnapshot: !!rec.snapshot,
+      snapshotUrl: rec.snapshot ? `/api/room/${encodeURIComponent(room.id)}/snapshot/${encodeURIComponent(rec.recordId)}` : '',
+      durationMs: Math.max(0, endTime - startTime),
+      durationFormatted: formatDuration(endTime - startTime)
+    };
+  });
+}
+
+// Debounced attendance broadcaster so 20-100 simultaneous joins emit ONE compact update
+const attendanceBroadcastTimers = new Map();
+function scheduleAttendanceBroadcast(roomId) {
+  if (attendanceBroadcastTimers.has(roomId)) return;
+  const t = setTimeout(() => {
+    attendanceBroadcastTimers.delete(roomId);
+    const room = rooms.get(roomId);
+    if (!room) return;
+    io.to(roomId).emit('attendance-updated', {
+      attendance: sanitizeAttendanceLite(room)
+    });
+  }, 400);
+  attendanceBroadcastTimers.set(roomId, t);
+}
+
+// REST API: Fetch a single participant snapshot image on demand (fast, cached!)
+app.get('/api/room/:roomId/snapshot/:recordId', (req, res) => {
+  const room = rooms.get(req.params.roomId);
+  if (!room) return res.status(404).end();
+  const rec = room.attendance.find((r) => r.recordId === req.params.recordId);
+  if (!rec || !rec.snapshot) return res.status(404).end();
+  const match = String(rec.snapshot).match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (!match) return res.status(404).end();
+  const buf = Buffer.from(match[2], 'base64');
+  res.setHeader('Content-Type', match[1]);
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(buf);
+});
+
 // REST API: Room summary
 app.get('/api/rooms', (req, res) => {
   const summary = [];
@@ -387,31 +438,30 @@ io.on('connection', (socket) => {
       });
     }
 
-    // Send initial room state to the joining user
+    // Send initial room state to the joining user (lightweight — no huge base64 dump!)
     targetSocket.emit('room-joined', {
       roomId: cleanRoomId,
-      self: participant,
+      self: { ...participant, snapshot: null },
       locked: room.locked,
       waitingRoomEnabled: !!room.waitingRoomEnabled,
-      waitingRoom: assignedHost ? Array.from(room.waitingRoom.values()) : [],
+      waitingRoom: assignedHost ? Array.from(room.waitingRoom.values()).map((w) => ({ ...w, snapshot: null })) : [],
       allowParticipantRecord: !!room.allowParticipantRecord,
       allowParticipantDownload: !!room.allowParticipantDownload,
       allowParticipantShare: !!room.allowParticipantShare,
-      participants: Array.from(room.participants.values()).filter((p) => p.id !== targetSocket.id),
+      participants: Array.from(room.participants.values())
+        .filter((p) => p.id !== targetSocket.id)
+        .map((p) => ({ ...p, snapshot: null })),
       chat: room.chat.slice(-100),
-      attendance: sanitizeAttendanceList(room)
+      attendance: sanitizeAttendanceLite(room)
     });
 
-    // Notify everyone else in the room
+    // Notify everyone else in the room (compact payload)
     targetSocket.to(cleanRoomId).emit('user-joined', {
-      participant,
-      attendance: sanitizeAttendanceList(room)
+      participant: { ...participant, snapshot: null }
     });
 
-    // Broadcast updated attendance to all including self
-    io.to(cleanRoomId).emit('attendance-updated', {
-      attendance: sanitizeAttendanceList(room)
-    });
+    // Debounced lightweight attendance broadcast
+    scheduleAttendanceBroadcast(cleanRoomId);
   }
 
   // Update snapshot (e.g. captured right after stream settles or retaken)
@@ -427,9 +477,7 @@ io.on('connection', (socket) => {
       if (rec) {
         rec.snapshot = snapshot;
       }
-      io.to(currentRoomId).emit('attendance-updated', {
-        attendance: sanitizeAttendanceList(room)
-      });
+      scheduleAttendanceBroadcast(currentRoomId);
     }
   });
 
@@ -819,9 +867,7 @@ io.on('connection', (socket) => {
       name: p.name
     });
 
-    io.to(roomId).emit('attendance-updated', {
-      attendance: sanitizeAttendanceList(room)
-    });
+    scheduleAttendanceBroadcast(roomId);
   }
 
   socket.on('leave-room', () => {

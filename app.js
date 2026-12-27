@@ -391,7 +391,7 @@ function captureSnapshot(videoEl, userName, roomId) {
   ctx.textAlign = 'center';
   ctx.fillText('JOIN SNAPSHOT', w - 76, 32);
 
-  return canvas.toDataURL('image/jpeg', 0.72);
+  return canvas.toDataURL('image/jpeg', 0.48);
 }
 
 // ========== JOIN / LEAVE MEETING ==========
@@ -1051,9 +1051,10 @@ function renderAttendance() {
       <div class="att-row">
         <img
           class="att-thumb"
-          src="${rec.snapshot || ''}"
+          src="${rec.snapshotUrl || rec.snapshot || ''}"
           alt="${escapeHtml(rec.name)}"
           data-idx="${idx}"
+          loading="lazy"
           title="Click to view full size"
         />
         <div class="att-info">
@@ -1075,7 +1076,7 @@ function renderAttendance() {
     ? '<p style="color:#94a3b8;font-size:0.84rem;text-align:center;padding:20px;grid-column:1/-1;">No snapshots captured yet.</p>'
     : list.map((rec, idx) => `
       <div class="gallery-card" data-idx="${idx}">
-        <img src="${rec.snapshot || ''}" alt="${escapeHtml(rec.name)}" />
+        <img src="${rec.snapshotUrl || rec.snapshot || ''}" alt="${escapeHtml(rec.name)}" loading="lazy" />
         <div class="gallery-cap">
           <strong>${escapeHtml(rec.name)}</strong>
           <span>${formatTime(rec.joinTime)}</span>
@@ -1093,11 +1094,12 @@ function renderAttendance() {
 }
 
 function openSnapshotModal(rec) {
-  if (!rec || !rec.snapshot) return;
-  els.modalSnapshotImg.src = rec.snapshot;
+  const src = rec && (rec.snapshotUrl || rec.snapshot);
+  if (!rec || !src) return;
+  els.modalSnapshotImg.src = src;
   els.modalSnapshotName.textContent = rec.name;
   els.modalSnapshotTime.textContent = `Joined: ${formatDateTime(rec.joinTime)} • Status: ${rec.status}`;
-  els.downloadSnapshotLink.href = rec.snapshot;
+  els.downloadSnapshotLink.href = src;
   els.downloadSnapshotLink.download = `snapshot-${rec.name.replace(/\s+/g, '_')}.jpg`;
   els.snapshotModal.classList.remove('hidden');
 }
@@ -1265,7 +1267,7 @@ function printAttendanceReport() {
   const rowsHtml = list.map((rec, i) => `
     <tr>
       <td>${i + 1}</td>
-      <td>${rec.snapshot ? `<img src="${rec.snapshot}" style="width:90px;height:68px;object-fit:cover;border-radius:6px;" />` : 'N/A'}</td>
+      <td>${(rec.snapshotUrl || rec.snapshot) ? `<img src="${rec.snapshotUrl || rec.snapshot}" style="width:90px;height:68px;object-fit:cover;border-radius:6px;" />` : 'N/A'}</td>
       <td><strong>${escapeHtml(rec.name)}</strong>${rec.phone ? `<br/><small>📞 ${escapeHtml(rec.phone)}</small>` : ''}<br/><small>${escapeHtml(rec.role)}</small></td>
       <td>${escapeHtml(rec.status)}</td>
       <td>${formatDateTime(rec.joinTime)}</td>
@@ -1448,9 +1450,18 @@ async function connectLiveKitSFU(roomId, self) {
     state.livekitRoom = lkRoom;
     state.usingLiveKit = true;
 
-    // Attach any tracks already published by participants before we connected
+    // Immediately mark all participants already present in LiveKit as Live (even if cam/mic are OFF)
     try {
       lkRoom.remoteParticipants.forEach((remoteP) => {
+        const peerId = remoteP.identity;
+        const tile = document.getElementById(`tile-${peerId}`);
+        if (tile) {
+          const pill = tile.querySelector('.conn-status-pill');
+          if (pill) {
+            pill.textContent = '🟢 Live';
+            pill.className = 'conn-status-pill connected';
+          }
+        }
         remoteP.trackPublications.forEach((pub) => {
           if (pub.isSubscribed && pub.track) {
             attachRemoteTrack(pub.track, remoteP);
@@ -1468,11 +1479,46 @@ async function connectLiveKitSFU(roomId, self) {
       });
     }
 
-    // Publish local camera & mic via LiveKit SFU
-    await lkRoom.localParticipant.setMicrophoneEnabled(!!state.micOn).catch(() => {});
-    await lkRoom.localParticipant.setCameraEnabled(!!state.camOn).catch(() => {});
+    // Reuse already-captured localStream tracks (avoids double getUserMedia camera lock on Android/Windows!)
+    try {
+      const audioTrack = state.localStream && state.localStream.getAudioTracks()[0];
+      if (audioTrack) {
+        audioTrack.enabled = !!state.micOn;
+        await lkRoom.localParticipant.publishTrack(audioTrack, {
+          source: LK.Track.Source.Microphone
+        });
+      } else if (state.micOn) {
+        await lkRoom.localParticipant.setMicrophoneEnabled(true);
+      }
+    } catch (err) {
+      console.warn('LiveKit mic publish warning:', err);
+    }
 
-    // Set local tile badge
+    try {
+      const videoTrack = state.localStream && state.localStream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.enabled = !!state.camOn;
+        await lkRoom.localParticipant.publishTrack(videoTrack, {
+          source: LK.Track.Source.Camera,
+          simulcast: true
+        });
+      } else if (state.camOn) {
+        await lkRoom.localParticipant.setCameraEnabled(true);
+      }
+    } catch (err) {
+      console.warn('LiveKit cam publish warning:', err);
+    }
+
+    // Keep connection status badge fresh on any reconnect
+    lkRoom.on(LK.RoomEvent.ConnectionStateChanged, (connState) => {
+      if (connState === 'connected') {
+        document.querySelectorAll('.conn-status-pill').forEach((pill) => {
+          pill.textContent = '🟢 Live';
+          pill.className = 'conn-status-pill connected';
+        });
+      }
+    });
+
     showToast('⚡ Connected via LiveKit SFU (High-Capacity Mode)');
     return true;
   } catch (err) {
