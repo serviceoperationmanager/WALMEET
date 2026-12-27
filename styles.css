@@ -39,6 +39,51 @@ html, body {
   letter-spacing: 0.4px;
 }
 
+/* Auto Update Notification Banner (APK, EXE & Web) */
+.update-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  background: linear-gradient(135deg, rgba(30, 58, 138, 0.96), rgba(14, 116, 144, 0.96));
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  border-radius: 14px;
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  z-index: 9999;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+}
+
+.update-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 180px;
+}
+
+.update-banner-text strong {
+  font-size: 0.88rem;
+  color: #fff;
+}
+
+.update-banner-text span {
+  font-size: 0.76rem;
+  color: #e0f2fe;
+}
+
+.update-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* ========== LOBBY VIEW ========== */
 .lobby-view {
   min-height: 100vh;

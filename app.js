@@ -3036,6 +3036,7 @@ async function checkForSoftwareUpdate() {
 }
 
 async function applyLatestUpdate() {
+  if (latestCommitSha) localStorage.setItem('walmeet_seen_commit', latestCommitSha);
   try {
     if ('caches' in window) {
       const keys = await caches.keys();
@@ -3051,6 +3052,56 @@ async function applyLatestUpdate() {
 
 if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkForSoftwareUpdate);
 if (applyUpdateBtn) applyUpdateBtn.addEventListener('click', applyLatestUpdate);
+
+// Auto update notification banner (checks on startup for APK, EXE & Web)
+const updateBanner = $('updateBanner');
+const updateBannerTitle = $('updateBannerTitle');
+const updateBannerMsg = $('updateBannerMsg');
+const bannerUpdateNowBtn = $('bannerUpdateNowBtn');
+const bannerDismissBtn = $('bannerDismissBtn');
+let latestCommitSha = '';
+
+async function autoCheckUpdateOnLoad() {
+  try {
+    const res = await fetch('/api/check-update');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !data.latest || !data.latest.shortSha) return;
+
+    latestCommitSha = data.latest.shortSha;
+    const seenSha = localStorage.getItem('walmeet_seen_commit');
+
+    // First-ever visit: store current commit silently without spamming banner
+    if (!seenSha) {
+      localStorage.setItem('walmeet_seen_commit', latestCommitSha);
+      return;
+    }
+
+    if (data.updateAvailable || seenSha !== latestCommitSha) {
+      if (updateBannerTitle) updateBannerTitle.textContent = `🚀 New Update Ready (${latestCommitSha})`;
+      if (updateBannerMsg) updateBannerMsg.textContent = data.latest.message || 'Tap Update Now to load the latest version.';
+      if (updateBanner) updateBanner.classList.remove('hidden');
+      playJoinBeep();
+    }
+  } catch {}
+}
+
+if (bannerUpdateNowBtn) {
+  bannerUpdateNowBtn.addEventListener('click', () => {
+    if (latestCommitSha) localStorage.setItem('walmeet_seen_commit', latestCommitSha);
+    applyLatestUpdate();
+  });
+}
+
+if (bannerDismissBtn) {
+  bannerDismissBtn.addEventListener('click', () => {
+    if (latestCommitSha) localStorage.setItem('walmeet_seen_commit', latestCommitSha);
+    if (updateBanner) updateBanner.classList.add('hidden');
+  });
+}
+
+// Check shortly after launch (works automatically inside Android APK, Windows EXE & Web)
+setTimeout(autoCheckUpdateOnLoad, 2200);
 
 // Start app
 updateBgButtonsUI();

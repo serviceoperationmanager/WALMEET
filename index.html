@@ -12,6 +12,18 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- ========== AUTO UPDATE NOTIFICATION BANNER ========== -->
+  <div id="updateBanner" class="update-banner hidden" role="status">
+    <div class="update-banner-text">
+      <strong id="updateBannerTitle">🚀 Update Available</strong>
+      <span id="updateBannerMsg">A newer version of WALMEET is ready.</span>
+    </div>
+    <div class="update-banner-actions">
+      <button id="bannerUpdateNowBtn" type="button" class="btn-primary sm">↻ Update Now</button>
+      <button id="bannerDismissBtn" type="button" class="btn-secondary sm">✕</button>
+    </div>
+  </div>
+
   <!-- ========== LOBBY VIEW ========== -->
   <div id="lobbyView" class="lobby-view">
     <header class="lobby-header">
