@@ -563,6 +563,22 @@ io.on('connection', (socket) => {
     });
   });
 
+  socket.on('host-cam-off-all', () => {
+    if (!currentRoomId) return;
+    const room = rooms.get(currentRoomId);
+    if (!room || room.hostId !== socket.id) return;
+
+    room.participants.forEach((p, id) => {
+      if (id !== socket.id) {
+        p.camOn = false;
+      }
+    });
+    io.to(currentRoomId).emit('cam-off-by-host', { exceptId: socket.id });
+    io.to(currentRoomId).emit('participants-sync', {
+      participants: Array.from(room.participants.values())
+    });
+  });
+
   socket.on('host-toggle-lock', () => {
     if (!currentRoomId) return;
     const room = rooms.get(currentRoomId);

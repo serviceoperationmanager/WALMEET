@@ -1723,9 +1723,27 @@ socket.on('muted-by-host', ({ exceptId }) => {
     if (state.localStream) {
       state.localStream.getAudioTracks().forEach((t) => { t.enabled = false; });
     }
+    if (state.usingLiveKit && state.livekitRoom) {
+      state.livekitRoom.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+    }
     syncMediaButtons();
     updateLocalTileState();
     showToast('The Host muted everyone. Click the Mute/Mic button below to unmute yourself.');
+  }
+});
+
+socket.on('cam-off-by-host', ({ exceptId }) => {
+  if (socket.id !== exceptId && state.camOn) {
+    state.camOn = false;
+    if (state.localStream) {
+      state.localStream.getVideoTracks().forEach((t) => { t.enabled = false; });
+    }
+    if (state.usingLiveKit && state.livekitRoom) {
+      state.livekitRoom.localParticipant.setCameraEnabled(false).catch(() => {});
+    }
+    syncMediaButtons();
+    updateLocalTileState();
+    showToast("The Host turned off everyone's camera. Click Camera below to turn it back on.");
   }
 });
 
@@ -2066,6 +2084,13 @@ els.retakeSnapshotBtn.addEventListener('click', () => {
 });
 
 els.muteAllBtn.addEventListener('click', () => socket.emit('host-mute-all'));
+const camOffAllBtnEl = $('camOffAllBtn');
+if (camOffAllBtnEl) {
+  camOffAllBtnEl.addEventListener('click', () => {
+    socket.emit('host-cam-off-all');
+    showToast("Turned off everyone's camera.");
+  });
+}
 els.toggleLockBtn.addEventListener('click', () => socket.emit('host-toggle-lock'));
 
 els.chatForm.addEventListener('submit', (e) => {
