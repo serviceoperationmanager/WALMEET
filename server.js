@@ -258,6 +258,69 @@ app.get('/api/room/:roomId/snapshot/:recordId', (req, res) => {
   res.send(buf);
 });
 
+// REST API: Check GitHub for software updates
+let APP_VERSION = '1.0.3';
+try {
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));
+  if (pkg && pkg.version) APP_VERSION = pkg.version;
+} catch {}
+
+app.get('/api/check-update', async (req, res) => {
+  const repo = process.env.GITHUB_REPO || 'seumwrathchild-dot/Meeting-Tool';
+  const fallbackRepo = 'serviceoperationmanager/WALMEET';
+  const runningCommit = process.env.RENDER_GIT_COMMIT || '';
+
+  async function fetchRepoCommit(r) {
+    const resp = await fetch(`https://api.github.com/repos/${r}/commits/main`, {
+      headers: {
+        'User-Agent': 'WALMEET-Meeting-Tool',
+        Accept: 'application/vnd.github+json'
+      }
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    return {
+      repo: r,
+      sha: data.sha || '',
+      shortSha: (data.sha || '').slice(0, 7),
+      message: (data.commit && data.commit.message) ? data.commit.message.split('\n')[0] : '',
+      date: (data.commit && data.commit.committer && data.commit.committer.date) || '',
+      url: `https://github.com/${r}`
+    };
+  }
+
+  try {
+    let latest = await fetchRepoCommit(repo);
+    if (!latest && repo !== fallbackRepo) {
+      latest = await fetchRepoCommit(fallbackRepo);
+    }
+    if (!latest) {
+      return res.json({
+        currentVersion: APP_VERSION,
+        runningCommit: runningCommit.slice(0, 7),
+        updateAvailable: false,
+        latest: null,
+        note: 'Could not reach GitHub repository yet.'
+      });
+    }
+    const updateAvailable = !!(runningCommit && latest.sha && !latest.sha.startsWith(runningCommit) && !runningCommit.startsWith(latest.sha));
+    res.json({
+      currentVersion: APP_VERSION,
+      runningCommit: runningCommit.slice(0, 7),
+      updateAvailable,
+      latest
+    });
+  } catch (err) {
+    res.json({
+      currentVersion: APP_VERSION,
+      runningCommit: runningCommit.slice(0, 7),
+      updateAvailable: false,
+      latest: null,
+      note: 'Update check unavailable offline.'
+    });
+  }
+});
+
 // REST API: Room summary
 app.get('/api/rooms', (req, res) => {
   const summary = [];

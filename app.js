@@ -3002,6 +3002,56 @@ if (sharePermChk) {
   });
 }
 
+// ========== SOFTWARE UPDATE CHECK (FROM GITHUB) ==========
+const checkUpdateBtn = $('checkUpdateBtn');
+const applyUpdateBtn = $('applyUpdateBtn');
+const updateStatusText = $('updateStatusText');
+const appVersionBadge = $('appVersionBadge');
+
+async function checkForSoftwareUpdate() {
+  if (!updateStatusText) return;
+  updateStatusText.textContent = 'Checking GitHub for updates...';
+  try {
+    const res = await fetch('/api/check-update');
+    const data = await res.json();
+    if (appVersionBadge && data.currentVersion) {
+      appVersionBadge.textContent = `v${data.currentVersion}`;
+    }
+    if (!data.latest) {
+      updateStatusText.textContent = data.note || 'Up to date.';
+      if (applyUpdateBtn) applyUpdateBtn.classList.add('hidden');
+      return;
+    }
+    const dt = data.latest.date ? new Date(data.latest.date).toLocaleString('en-GB', { hour12: true }) : '';
+    if (data.updateAvailable) {
+      updateStatusText.innerHTML = `<span style="color:#6ee7b7;">✅ Update available on GitHub!</span> (${escapeHtml(data.latest.shortSha)} — ${escapeHtml(data.latest.message)} ${dt ? '• ' + escapeHtml(dt) : ''})`;
+      if (applyUpdateBtn) applyUpdateBtn.classList.remove('hidden');
+    } else {
+      updateStatusText.innerHTML = `✅ Latest version (${escapeHtml(data.latest.shortSha)}${data.latest.message ? ' — ' + escapeHtml(data.latest.message) : ''}). <a href="${escapeHtml(data.latest.url)}" target="_blank" rel="noopener" style="color:#7dd3fc;">Open GitHub</a>`;
+      if (applyUpdateBtn) applyUpdateBtn.classList.remove('hidden');
+    }
+  } catch {
+    updateStatusText.textContent = 'Could not check updates right now.';
+  }
+}
+
+async function applyLatestUpdate() {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch {}
+  window.location.reload();
+}
+
+if (checkUpdateBtn) checkUpdateBtn.addEventListener('click', checkForSoftwareUpdate);
+if (applyUpdateBtn) applyUpdateBtn.addEventListener('click', applyLatestUpdate);
+
 // Start app
 updateBgButtonsUI();
 initLobby();

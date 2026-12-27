@@ -433,6 +433,17 @@
         </label>
       </div>
 
+      <div class="update-box" style="margin-top:10px;padding:10px;background:rgba(15,23,42,0.7);border-radius:10px;border:1px solid var(--border);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:0.82rem;color:#cbd5e1;"><strong>Software Update (GitHub)</strong> • <span id="appVersionBadge">v1.0.3</span></span>
+          <div style="display:flex;gap:6px;">
+            <button id="checkUpdateBtn" type="button" class="btn-secondary sm">🔄 Check Update</button>
+            <button id="applyUpdateBtn" type="button" class="btn-primary sm hidden">↻ Update Now</button>
+          </div>
+        </div>
+        <div id="updateStatusText" style="font-size:0.74rem;color:#94a3b8;margin-top:6px;">Check GitHub for the latest version anytime.</div>
+      </div>
+
       <div class="modal-actions">
         <button id="refreshDevicesBtn" type="button" class="btn-secondary sm">↻ Refresh Devices</button>
         <button id="doneSettingsBtn" type="button" class="btn-primary">Done</button>
