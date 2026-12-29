@@ -5,6 +5,7 @@ const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const server = http.createServer(app);
@@ -14,7 +15,7 @@ const io = new Server(server, {
 });
 
 app.use(cors());
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '50mb' }));
 const staticDir = fs.existsSync(path.join(__dirname, 'public', 'index.html'))
   ? path.join(__dirname, 'public')
   : __dirname;
@@ -117,19 +118,298 @@ app.post('/api/livekit-token', (req, res) => {
   res.json({ url, token });
 });
 
+// ========== HRMS DIRECTORY, EMAIL (SMTP) & GEMINI AI MEETING MINUTES ==========
+const hrmsDirFile = path.join(__dirname, 'hrms-directory.json');
+let hrmsDirectory = {}; // employeeId (uppercase) -> { id, name, email, department }
+try {
+  if (fs.existsSync(hrmsDirFile)) {
+    hrmsDirectory = JSON.parse(fs.readFileSync(hrmsDirFile, 'utf8')) || {};
+  }
+} catch {
+  hrmsDirectory = {};
+}
+
+function saveHrmsDirectory() {
+  try {
+    fs.writeFileSync(hrmsDirFile, JSON.stringify(hrmsDirectory, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('Could not save HRMS directory:', err.message);
+  }
+}
+
+async function resolveEmployeeById(rawId) {
+  const clean = String(rawId || '').trim();
+  if (!clean) return null;
+  if (clean.includes('@')) {
+    return { id: '', name: clean.split('@')[0], email: clean };
+  }
+  const key = clean.toUpperCase();
+
+  // 1) Try live HRMS API if configured
+  const hrmsUrl = process.env.HRMS_API_URL;
+  if (hrmsUrl) {
+    try {
+      const targetUrl = hrmsUrl.includes('{id}')
+        ? hrmsUrl.replace('{id}', encodeURIComponent(clean))
+        : `${hrmsUrl}${hrmsUrl.includes('?') ? '&' : '?'}id=${encodeURIComponent(clean)}`;
+      const headers = { Accept: 'application/json' };
+      if (process.env.HRMS_API_KEY) {
+        headers.Authorization = `Bearer ${process.env.HRMS_API_KEY}`;
+      }
+      const resp = await fetch(targetUrl, { headers });
+      if (resp.ok) {
+        const data = await resp.json();
+        const emp = data.employee || data.data || data;
+        const email = emp.email || emp.official_email || emp.mail || '';
+        if (email) {
+          return {
+            id: clean,
+            name: emp.name || emp.full_name || emp.employee_name || clean,
+            email: String(email).trim()
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('HRMS API lookup error:', err.message);
+    }
+  }
+
+  // 2) Fall back to uploaded HRMS Directory (hrms-directory.json)
+  if (hrmsDirectory[key]) {
+    return hrmsDirectory[key];
+  }
+  return null;
+}
+
+function getSmtpTransporter() {
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const port = Number(process.env.SMTP_PORT) || 587;
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  if (!user || !pass) return null;
+  return nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass }
+  });
+}
+
+async function sendEmailBatch({ to, subject, html, text }) {
+  const transporter = getSmtpTransporter();
+  if (!transporter) {
+    return { sent: false, reason: 'SMTP email credentials (SMTP_USER / SMTP_PASS) are not configured on server.' };
+  }
+  const unique = [...new Set((to || []).map((e) => String(e || '').trim()).filter((e) => e.includes('@')))];
+  if (!unique.length) {
+    return { sent: false, reason: 'No valid recipient email addresses found.' };
+  }
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER;
+  const info = await transporter.sendMail({
+    from,
+    bcc: unique,
+    subject,
+    text,
+    html
+  });
+  return { sent: true, count: unique.length, recipients: unique, messageId: info.messageId };
+}
+
+async function generateMinutesWithGemini({ title, roomId, attendees, notes, mediaBase64, mediaMimeType }) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.');
+  }
+
+  const attendeeList = attendees.map((a) => `- ${a.name}${a.employeeId ? ` (ID: ${a.employeeId})` : ''}${a.phone ? ` • ${a.phone}` : ''} — ${a.durationFormatted || ''}`).join('\n');
+
+  const promptText = [
+    `You are an executive assistant. Generate clear, well-structured Meeting Minutes for this WALMEET meeting.`,
+    `Meeting Topic: ${title || roomId}`,
+    `Meeting ID: ${roomId}`,
+    `Date: ${new Date().toLocaleString('en-GB', { hour12: true })}`,
+    `Attendees:\n${attendeeList || 'Not listed'}`,
+    notes ? `Additional Notes / Chat:\n${notes}` : '',
+    `Please include: 1) Executive Summary, 2) Key Discussion Points, 3) Decisions Made, 4) Action Items (with owners if mentioned), and 5) Attendance Summary.`
+  ].filter(Boolean).join('\n\n');
+
+  const parts = [{ text: promptText }];
+  if (mediaBase64 && mediaMimeType) {
+    parts.push({
+      inline_data: {
+        mime_type: mediaMimeType,
+        data: mediaBase64
+      }
+    });
+  }
+
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [{ parts }]
+    })
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`Gemini API error (${resp.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data = await resp.json();
+  const text = (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts)
+    ? data.candidates[0].content.parts.map((p) => p.text || '').join('\n')
+    : '';
+  return text.trim() || 'No minutes generated.';
+}
+
+app.get('/api/integrations/status', (req, res) => {
+  res.json({
+    geminiConfigured: !!process.env.GEMINI_API_KEY,
+    smtpConfigured: !!(process.env.SMTP_USER && process.env.SMTP_PASS),
+    hrmsApiConfigured: !!process.env.HRMS_API_URL,
+    hrmsDirectoryCount: Object.keys(hrmsDirectory).length
+  });
+});
+
+app.get('/api/hrms/directory', (req, res) => {
+  res.json({
+    count: Object.keys(hrmsDirectory).length,
+    entries: Object.values(hrmsDirectory)
+  });
+});
+
+app.post('/api/hrms/import', (req, res) => {
+  const { csvText, entries } = req.body || {};
+  let added = 0;
+
+  if (Array.isArray(entries)) {
+    entries.forEach((e) => {
+      const id = String(e.id || e.employeeId || '').trim().toUpperCase();
+      const email = String(e.email || '').trim();
+      if (id && email.includes('@')) {
+        hrmsDirectory[id] = { id, name: String(e.name || id).trim(), email };
+        added++;
+      }
+    });
+  } else if (typeof csvText === 'string') {
+    const lines = csvText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    lines.forEach((line, idx) => {
+      const cols = line.split(/[,\t;]+/).map((c) => c.replace(/^"|"$/g, '').trim());
+      if (idx === 0 && /id/i.test(cols[0]) && /email|mail/i.test(cols.join(' '))) return;
+      const id = (cols[0] || '').toUpperCase();
+      let name = '';
+      let email = '';
+      if (cols.length >= 3) {
+        name = cols[1];
+        email = cols[2];
+      } else if (cols.length === 2) {
+        email = cols[1];
+        name = id;
+      }
+      if (id && email.includes('@')) {
+        hrmsDirectory[id] = { id, name: name || id, email };
+        added++;
+      }
+    });
+  }
+
+  saveHrmsDirectory();
+  res.json({ ok: true, added, total: Object.keys(hrmsDirectory).length });
+});
+
+app.post('/api/hrms/lookup', async (req, res) => {
+  const rawIds = req.body && req.body.ids;
+  const list = Array.isArray(rawIds)
+    ? rawIds
+    : String(rawIds || '').split(/[,;\s]+/).filter(Boolean);
+  const found = [];
+  const missing = [];
+  for (const id of list) {
+    const emp = await resolveEmployeeById(id);
+    if (emp && emp.email) found.push(emp);
+    else missing.push(id);
+  }
+  res.json({ found, missing });
+});
+
+app.post('/api/meetings/:roomId/minutes-and-email', async (req, res) => {
+  const roomId = String(req.params.roomId || '').trim().toUpperCase();
+  const room = rooms.get(roomId);
+  const { title, notes, mediaBase64, mediaMimeType, extraIds, sendEmails } = req.body || {};
+
+  const attendees = room ? sanitizeAttendanceLite(room) : [];
+  const chatNotes = room ? room.chat.map((m) => `${m.senderName}: ${m.text}`).join('\n') : '';
+  const combinedNotes = [notes || '', chatNotes ? `Chat Log:\n${chatNotes}` : ''].filter(Boolean).join('\n\n');
+
+  let minutesText = '';
+  try {
+    minutesText = await generateMinutesWithGemini({
+      title: title || roomId,
+      roomId,
+      attendees,
+      notes: combinedNotes,
+      mediaBase64,
+      mediaMimeType
+    });
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+
+  let emailResult = { sent: false, reason: 'Email sending skipped.' };
+  if (sendEmails !== false) {
+    const emails = [];
+    const lookupIds = [
+      ...attendees.map((a) => a.employeeId).filter(Boolean),
+      ...String(extraIds || '').split(/[,;\s]+/).filter(Boolean)
+    ];
+    for (const a of attendees) {
+      if (a.email && a.email.includes('@')) emails.push(a.email);
+    }
+    for (const id of lookupIds) {
+      const emp = await resolveEmployeeById(id);
+      if (emp && emp.email) emails.push(emp.email);
+    }
+
+    const htmlBody = `
+      <div style="font-family:Arial,sans-serif;max-width:680px;margin:auto;color:#111;">
+        <h2 style="color:#1d4ed8;">WALMEET Meeting Minutes: ${title || roomId}</h2>
+        <p style="color:#555;font-size:13px;">Meeting ID: <strong>${roomId}</strong> • Attendees: <strong>${attendees.length}</strong></p>
+        <div style="white-space:pre-wrap;background:#f8fafc;border:1px solid #cbd5e1;padding:16px;border-radius:8px;line-height:1.6;">${minutesText.replace(/</g, '&lt;')}</div>
+        <p style="color:#64748b;font-size:12px;margin-top:16px;">Generated automatically by WALMEET AI (Gemini)</p>
+      </div>
+    `;
+    try {
+      emailResult = await sendEmailBatch({
+        to: emails,
+        subject: `WALMEET Meeting Minutes: ${title || roomId} (${roomId})`,
+        text: minutesText,
+        html: htmlBody
+      });
+    } catch (err) {
+      emailResult = { sent: false, reason: err.message };
+    }
+  }
+
+  res.json({ ok: true, minutes: minutesText, attendeesCount: attendees.length, emailResult });
+});
+
 // REST API: Scheduled Meetings
 app.get('/api/schedules', (req, res) => {
   const sorted = [...scheduledMeetings].sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime));
   res.json({ schedules: sorted });
 });
 
-app.post('/api/schedules', (req, res) => {
-  const { title, dateTime, durationMinutes, roomId, hostName, agenda } = req.body || {};
+app.post('/api/schedules', async (req, res) => {
+  const { title, dateTime, durationMinutes, roomId, hostName, agenda, inviteeIds, sendEmails } = req.body || {};
   const cleanTitle = String(title || '').trim().slice(0, 120);
   const cleanRoomId = String(roomId || '').trim().toUpperCase().slice(0, 20);
   if (!cleanTitle || !dateTime || !cleanRoomId) {
     return res.status(400).json({ error: 'Meeting topic, date/time, and meeting ID are required.' });
   }
+  const cleanInviteeIds = String(inviteeIds || '').trim().slice(0, 1000);
   const entry = {
     id: `sch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     title: cleanTitle,
@@ -138,12 +418,57 @@ app.post('/api/schedules', (req, res) => {
     roomId: cleanRoomId,
     hostName: String(hostName || 'Host').trim().slice(0, 60),
     agenda: String(agenda || '').trim().slice(0, 500),
+    inviteeIds: cleanInviteeIds,
     createdAt: new Date().toISOString()
   };
   scheduledMeetings.push(entry);
   saveSchedules();
   io.emit('schedules-updated', { schedules: [...scheduledMeetings].sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime)) });
-  res.status(201).json({ schedule: entry });
+
+  let emailResult = null;
+  if (sendEmails && cleanInviteeIds) {
+    const idList = cleanInviteeIds.split(/[,;\s]+/).filter(Boolean);
+    const resolved = [];
+    const missing = [];
+    for (const id of idList) {
+      const emp = await resolveEmployeeById(id);
+      if (emp && emp.email) resolved.push(emp);
+      else missing.push(id);
+    }
+    const baseUrl = process.env.PUBLIC_URL || 'https://walmeet.onrender.com';
+    const joinLink = `${baseUrl}/meeting/${encodeURIComponent(cleanRoomId)}`;
+    const dtFormatted = new Date(entry.dateTime).toLocaleString('en-GB', { hour12: true });
+    const durLabel = entry.durationMinutes === 0 ? 'Unlimited' : `${entry.durationMinutes} min`;
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;color:#111;">
+        <h2 style="color:#1d4ed8;">📅 WALMEET Meeting Invitation</h2>
+        <p><strong>Topic:</strong> ${cleanTitle}</p>
+        <p><strong>Date & Time:</strong> ${dtFormatted} (${durLabel})</p>
+        <p><strong>Host:</strong> ${entry.hostName}</p>
+        <p><strong>Meeting ID:</strong> ${cleanRoomId}</p>
+        ${entry.agenda ? `<p><strong>Agenda:</strong> ${entry.agenda}</p>` : ''}
+        <p style="margin-top:18px;">
+          <a href="${joinLink}" style="background:#2563eb;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold;">Join Meeting</a>
+        </p>
+        <p style="color:#64748b;font-size:12px;margin-top:14px;">Link: ${joinLink}</p>
+      </div>
+    `;
+    try {
+      emailResult = {
+        ...(await sendEmailBatch({
+          to: resolved.map((r) => r.email),
+          subject: `WALMEET Invitation: ${cleanTitle} (${cleanRoomId})`,
+          text: `Topic: ${cleanTitle}\nTime: ${dtFormatted} (${durLabel})\nHost: ${entry.hostName}\nMeeting ID: ${cleanRoomId}\nJoin: ${joinLink}`,
+          html
+        })),
+        missingIds: missing
+      };
+    } catch (err) {
+      emailResult = { sent: false, reason: err.message, missingIds: missing };
+    }
+  }
+
+  res.status(201).json({ schedule: entry, emailResult });
 });
 
 app.delete('/api/schedules/:id', (req, res) => {
@@ -215,8 +540,10 @@ function sanitizeAttendanceLite(room) {
     return {
       recordId: rec.recordId,
       socketId: rec.socketId,
+      employeeId: rec.employeeId || '',
       name: rec.name,
       phone: rec.phone || '',
+      email: rec.email || '',
       role: rec.role,
       status: rec.status,
       joinTime: rec.joinTime,
@@ -357,8 +684,10 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
 
   const headers = [
     'SL',
+    'Employee ID',
     'Name',
     'Mobile Number',
+    'Email',
     'Role',
     'Status',
     'Join Time',
@@ -369,8 +698,10 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
 
   const rows = records.map((rec, idx) => [
     idx + 1,
+    rec.employeeId || '',
     rec.name,
     rec.phone || '',
+    rec.email || '',
     rec.role,
     rec.status,
     new Date(rec.joinTime).toLocaleString('en-GB', { hour12: true }),
@@ -393,9 +724,15 @@ app.get('/api/room/:roomId/attendance.csv', (req, res) => {
 io.on('connection', (socket) => {
   let currentRoomId = null;
 
-  socket.on('join-room', ({ roomId, userName, phone, photo, isHost, micOn, camOn, snapshot }) => {
+  socket.on('join-room', async ({ roomId, userName, employeeId, email, phone, photo, isHost, micOn, camOn, snapshot }) => {
     const cleanRoomId = String(roomId || '').trim().toUpperCase();
     const cleanName = String(userName || 'Guest').trim().slice(0, 60);
+    const cleanEmpId = String(employeeId || '').trim().toUpperCase().slice(0, 30);
+    let cleanEmail = String(email || '').trim().slice(0, 120);
+    if (!cleanEmail && cleanEmpId) {
+      const emp = await resolveEmployeeById(cleanEmpId);
+      if (emp && emp.email) cleanEmail = emp.email;
+    }
     const cleanPhone = String(phone || '').trim().replace(/[^\d+\-\s]/g, '').slice(0, 20);
     const digitCount = cleanPhone.replace(/\D/g, '').length;
     if (!cleanRoomId) {
@@ -424,6 +761,8 @@ io.on('connection', (socket) => {
     if (room.waitingRoomEnabled && !assignedHost) {
       const pendingUser = {
         id: socket.id,
+        employeeId: cleanEmpId,
+        email: cleanEmail,
         name: cleanName,
         phone: cleanPhone,
         photo: typeof photo === 'string' ? photo.slice(0, 120000) : '',
@@ -443,10 +782,10 @@ io.on('connection', (socket) => {
       return;
     }
 
-    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, cleanPhone, photo, assignedHost, micOn, camOn, snapshot);
+    admitParticipantToRoom(socket, room, cleanRoomId, cleanName, cleanEmpId, cleanEmail, cleanPhone, photo, assignedHost, micOn, camOn, snapshot);
   });
 
-  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, cleanPhone, photo, assignedHost, micOn, camOn, snapshot) {
+  function admitParticipantToRoom(targetSocket, room, cleanRoomId, cleanName, cleanEmpId, cleanEmail, cleanPhone, photo, assignedHost, micOn, camOn, snapshot) {
     targetSocket.join(cleanRoomId);
     if (assignedHost) {
       room.hostId = targetSocket.id;
@@ -464,6 +803,8 @@ io.on('connection', (socket) => {
     const participant = {
       id: targetSocket.id,
       recordId,
+      employeeId: cleanEmpId || (existingRec ? existingRec.employeeId : ''),
+      email: cleanEmail || (existingRec ? existingRec.email : ''),
       name: cleanName,
       phone: cleanPhone,
       photo: typeof photo === 'string' ? photo.slice(0, 120000) : '',
@@ -481,6 +822,8 @@ io.on('connection', (socket) => {
     if (existingRec) {
       existingRec.socketId = targetSocket.id;
       existingRec.name = cleanName;
+      if (cleanEmpId) existingRec.employeeId = cleanEmpId;
+      if (cleanEmail) existingRec.email = cleanEmail;
       existingRec.role = assignedHost ? 'Host' : existingRec.role;
       existingRec.status = 'Present';
       existingRec.leaveTime = null;
@@ -491,6 +834,8 @@ io.on('connection', (socket) => {
       room.attendance.push({
         recordId,
         socketId: targetSocket.id,
+        employeeId: cleanEmpId,
+        email: cleanEmail,
         name: cleanName,
         phone: cleanPhone,
         role: assignedHost ? 'Host' : 'Participant',
@@ -677,6 +1022,8 @@ io.on('connection', (socket) => {
         room,
         currentRoomId,
         pending.name,
+        pending.employeeId || '',
+        pending.email || '',
         pending.phone || '',
         pending.photo || '',
         false,
@@ -707,6 +1054,8 @@ io.on('connection', (socket) => {
           room,
           currentRoomId,
           pending.name,
+          pending.employeeId || '',
+          pending.email || '',
           pending.phone || '',
           pending.photo || '',
           false,

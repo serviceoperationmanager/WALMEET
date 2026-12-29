@@ -1,6 +1,6 @@
 {
   "name": "walmeet-video-meeting",
-  "version": "1.0.0",
+  "version": "1.0.3",
   "description": "WALMEET - Free Zoom-like video meeting app with automatic join snapshot and attendance sheet generator",
   "main": "electron-main.js",
   "scripts": {
@@ -12,9 +12,13 @@
   "dependencies": {
     "cors": "^2.8.5",
     "express": "^4.21.2",
+    "nodemailer": "^11.4.1",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8"
   },

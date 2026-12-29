@@ -84,6 +84,7 @@ const els = {
   previewCamBtn: $('previewCamBtn'),
   userNameInput: $('userNameInput'),
   userPhoneInput: $('userPhoneInput'),
+  userEmpIdInput: $('userEmpIdInput'),
   roomIdInput: $('roomIdInput'),
   generateRoomBtn: $('generateRoomBtn'),
   hostCheckbox: $('hostCheckbox'),
@@ -230,6 +231,10 @@ function initLobby() {
   const savedPhone = localStorage.getItem('walmeet_phone');
   if (savedPhone && els.userPhoneInput) {
     els.userPhoneInput.value = savedPhone;
+  }
+  const savedEmpId = localStorage.getItem('walmeet_emp_id');
+  if (savedEmpId && els.userEmpIdInput) {
+    els.userEmpIdInput.value = savedEmpId;
   }
 
   startPreviewMedia();
@@ -398,6 +403,10 @@ function captureSnapshot(videoEl, userName, roomId) {
 function joinMeeting() {
   const userName = els.userNameInput.value.trim();
   const phone = els.userPhoneInput ? els.userPhoneInput.value.trim() : '';
+  const employeeId = els.userEmpIdInput ? els.userEmpIdInput.value.trim().toUpperCase() : '';
+  const profileEmail = (typeof userProfile !== 'undefined' && userProfile.contact && userProfile.contact.includes('@'))
+    ? userProfile.contact.trim()
+    : '';
   const phoneDigits = phone.replace(/\D/g, '');
   const roomId = (els.roomIdInput.value.trim() || generateRoomId()).toUpperCase();
 
@@ -416,6 +425,7 @@ function joinMeeting() {
   hideLobbyError();
   localStorage.setItem('walmeet_name', userName);
   localStorage.setItem('walmeet_phone', phone);
+  if (employeeId) localStorage.setItem('walmeet_emp_id', employeeId);
 
   state.userName = userName;
   state.roomId = roomId;
@@ -426,6 +436,8 @@ function joinMeeting() {
   socket.emit('join-room', {
     roomId,
     userName,
+    employeeId,
+    email: profileEmail,
     phone,
     photo: (typeof userProfile !== 'undefined' && userProfile.photo) ? userProfile.photo : '',
     isHost: els.hostCheckbox.checked,
@@ -1058,9 +1070,10 @@ function renderAttendance() {
           title="Click to view full size"
         />
         <div class="att-info">
-          <div class="att-name">${idx + 1}. ${escapeHtml(rec.name)} ${rec.role === 'Host' ? '<span class="host-tag">HOST</span>' : ''}</div>
+          <div class="att-name">${idx + 1}. ${escapeHtml(rec.name)} ${rec.employeeId ? `<span class="host-tag" style="background:#334155;">ID: ${escapeHtml(rec.employeeId)}</span>` : ''} ${rec.role === 'Host' ? '<span class="host-tag">HOST</span>' : ''}</div>
           <div class="att-meta">
             ${rec.phone ? `📞 ${escapeHtml(rec.phone)}<br/>` : ''}
+            ${rec.email ? `✉️ ${escapeHtml(rec.email)}<br/>` : ''}
             Joined: ${formatTime(rec.joinTime)}<br/>
             ${rec.leaveTime ? `Left: ${formatTime(rec.leaveTime)} • ` : ''}Duration: ${escapeHtml(rec.durationFormatted || '0s')}
           </div>
@@ -1268,7 +1281,7 @@ function printAttendanceReport() {
     <tr>
       <td>${i + 1}</td>
       <td>${(rec.snapshotUrl || rec.snapshot) ? `<img src="${rec.snapshotUrl || rec.snapshot}" style="width:90px;height:68px;object-fit:cover;border-radius:6px;" />` : 'N/A'}</td>
-      <td><strong>${escapeHtml(rec.name)}</strong>${rec.phone ? `<br/><small>📞 ${escapeHtml(rec.phone)}</small>` : ''}<br/><small>${escapeHtml(rec.role)}</small></td>
+      <td><strong>${escapeHtml(rec.name)}</strong>${rec.employeeId ? `<br/><small>ID: ${escapeHtml(rec.employeeId)}</small>` : ''}${rec.phone ? `<br/><small>📞 ${escapeHtml(rec.phone)}</small>` : ''}${rec.email ? `<br/><small>✉️ ${escapeHtml(rec.email)}</small>` : ''}<br/><small>${escapeHtml(rec.role)}</small></td>
       <td>${escapeHtml(rec.status)}</td>
       <td>${formatDateTime(rec.joinTime)}</td>
       <td>${rec.leaveTime ? formatDateTime(rec.leaveTime) : 'In Meeting'}</td>
@@ -2309,7 +2322,9 @@ if (schEls.form) {
       durationMinutes: Number(schEls.duration.value) === 0 ? 0 : (Number(schEls.duration.value) || 60),
       roomId: (schEls.roomId.value.trim() || generateRoomId()).toUpperCase(),
       hostName: schEls.hostName.value.trim() || 'Host',
-      agenda: schEls.agenda.value.trim()
+      agenda: schEls.agenda.value.trim(),
+      inviteeIds: $('schInviteeIds') ? $('schInviteeIds').value.trim() : '',
+      sendEmails: $('schSendEmails') ? $('schSendEmails').checked : false
     };
 
     try {
@@ -2325,7 +2340,13 @@ if (schEls.form) {
         return;
       }
       closeScheduleModal();
-      showToast(`"${payload.title}" schedule saved!`);
+      if (data.emailResult && data.emailResult.sent) {
+        showToast(`"${payload.title}" saved & emailed to ${data.emailResult.count} attendee(s)!`);
+      } else if (data.emailResult && payload.inviteeIds && payload.sendEmails) {
+        showToast(`"${payload.title}" saved! (Email not sent: ${data.emailResult.reason || 'Configure SMTP'})`);
+      } else {
+        showToast(`"${payload.title}" schedule saved!`);
+      }
       await loadSchedules();
     } catch {
       schEls.error.textContent = 'Could not connect to server.';
@@ -3102,6 +3123,153 @@ if (bannerDismissBtn) {
 
 // Check shortly after launch (works automatically inside Android APK, Windows EXE & Web)
 setTimeout(autoCheckUpdateOnLoad, 2200);
+
+// ========== HRMS DIRECTORY IMPORT & AI MEETING MINUTES (GEMINI) ==========
+const hrmsCsvInput = $('hrmsCsvInput');
+const hrmsCountLabel = $('hrmsCountLabel');
+const integrationsBadge = $('integrationsBadge');
+
+async function loadIntegrationsStatus() {
+  try {
+    const res = await fetch('/api/integrations/status');
+    if (!res.ok) return;
+    const st = await res.json();
+    if (hrmsCountLabel) hrmsCountLabel.textContent = `${st.hrmsDirectoryCount || 0} employees`;
+    if (integrationsBadge) {
+      const parts = [
+        `Gemini: ${st.geminiConfigured ? '✅' : '⚠'}`,
+        `SMTP: ${st.smtpConfigured ? '✅' : '⚠'}`,
+        `HRMS API: ${st.hrmsApiConfigured ? '✅' : 'CSV'}`
+      ];
+      integrationsBadge.textContent = parts.join(' • ');
+    }
+  } catch {}
+}
+
+if (hrmsCsvInput) {
+  hrmsCsvInput.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const res = await fetch('/api/hrms/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ csvText: String(reader.result || '') })
+        });
+        const data = await res.json();
+        if (res.ok) {
+          showToast(`✅ Imported ${data.added} employees (Total: ${data.total}).`);
+          loadIntegrationsStatus();
+        } else {
+          showToast('Could not import HRMS CSV.');
+        }
+      } catch {
+        showToast('Failed to upload HRMS CSV.');
+      }
+    };
+    reader.readAsText(file);
+  });
+}
+
+const aiModal = $('aiMinutesModal');
+const openAiMinutesBtn = $('openAiMinutesBtn');
+const closeAiMinutesModal = $('closeAiMinutesModal');
+const cancelAiMinutesBtn = $('cancelAiMinutesBtn');
+const generateMinutesBtn = $('generateMinutesBtn');
+const aiMinutesMediaInput = $('aiMinutesMediaInput');
+const aiMinutesNotes = $('aiMinutesNotes');
+const aiMinutesExtraIds = $('aiMinutesExtraIds');
+const aiMinutesSendEmailChk = $('aiMinutesSendEmailChk');
+const aiMinutesStatus = $('aiMinutesStatus');
+const aiMinutesOutput = $('aiMinutesOutput');
+
+function openAiModal() {
+  if (!aiModal) return;
+  aiMinutesStatus.classList.add('hidden');
+  aiMinutesOutput.classList.add('hidden');
+  aiModal.classList.remove('hidden');
+}
+
+function closeAiModal() {
+  if (aiModal) aiModal.classList.add('hidden');
+}
+
+if (openAiMinutesBtn) openAiMinutesBtn.addEventListener('click', openAiModal);
+if (closeAiMinutesModal) closeAiMinutesModal.addEventListener('click', closeAiModal);
+if (cancelAiMinutesBtn) cancelAiMinutesBtn.addEventListener('click', closeAiModal);
+if (aiModal) aiModal.querySelector('.modal-backdrop').addEventListener('click', closeAiModal);
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const comma = res.indexOf(',');
+      resolve(comma >= 0 ? res.slice(comma + 1) : res);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+if (generateMinutesBtn) {
+  generateMinutesBtn.addEventListener('click', async () => {
+    if (!state.roomId) return;
+    aiMinutesStatus.classList.remove('hidden');
+    aiMinutesStatus.textContent = 'Generating AI Meeting Minutes with Gemini... please wait.';
+    generateMinutesBtn.disabled = true;
+
+    try {
+      let mediaBase64 = '';
+      let mediaMimeType = '';
+      const file = aiMinutesMediaInput && aiMinutesMediaInput.files && aiMinutesMediaInput.files[0];
+      if (file) {
+        if (file.size > 20 * 1024 * 1024) {
+          aiMinutesStatus.textContent = '⚠ Video/audio file is too large (max ~20 MB for inline Gemini API). Try audio-only (.mp3/.webm) or paste notes.';
+          generateMinutesBtn.disabled = false;
+          return;
+        }
+        mediaBase64 = await readFileAsBase64(file);
+        mediaMimeType = file.type || 'video/webm';
+      }
+
+      const res = await fetch(`/api/meetings/${encodeURIComponent(state.roomId)}/minutes-and-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: state.roomId,
+          notes: aiMinutesNotes ? aiMinutesNotes.value.trim() : '',
+          extraIds: aiMinutesExtraIds ? aiMinutesExtraIds.value.trim() : '',
+          sendEmails: aiMinutesSendEmailChk ? aiMinutesSendEmailChk.checked : true,
+          mediaBase64,
+          mediaMimeType
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        aiMinutesStatus.textContent = `⚠ ${data.error || 'Could not generate minutes.'}`;
+        generateMinutesBtn.disabled = false;
+        return;
+      }
+
+      aiMinutesOutput.value = data.minutes || '';
+      aiMinutesOutput.classList.remove('hidden');
+      if (data.emailResult && data.emailResult.sent) {
+        aiMinutesStatus.textContent = `✅ Minutes generated & emailed to ${data.emailResult.count} attendee(s)!`;
+      } else {
+        aiMinutesStatus.textContent = `✅ Minutes generated! (Email: ${data.emailResult ? data.emailResult.reason : 'skipped'})`;
+      }
+    } catch (err) {
+      aiMinutesStatus.textContent = `⚠ Request failed: ${err.message}`;
+    } finally {
+      generateMinutesBtn.disabled = false;
+    }
+  });
+}
+
+setTimeout(loadIntegrationsStatus, 1000);
 
 // Start app
 updateBgButtonsUI();
